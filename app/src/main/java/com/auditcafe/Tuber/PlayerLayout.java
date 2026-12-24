@@ -32,6 +32,9 @@ public class PlayerLayout extends FrameLayout {
         void onPlayerState(State state);
 
         void onPlayPause();
+
+        /** Whether nothing of what lies under the player can be seen. */
+        void onCovering(boolean all);
     }
 
     private static final int BAR_DP = 62;
@@ -62,6 +65,9 @@ public class PlayerLayout extends FrameLayout {
     private int below;             // height of the navigation bar
     private float done;            // how much was played, 0 to 1
     private ValueAnimator motion;
+
+    private boolean covering;
+    private int playIcon;
 
     private boolean dragging;
     private boolean sideways;
@@ -179,6 +185,12 @@ public class PlayerLayout extends FrameLayout {
         setTranslationX(side);
         setAlpha(1 - Math.min(.7f, Math.abs(side) / width));
 
+        boolean all = shrink == 0 && away == 0 && side == 0;
+        if (all != covering) {
+            covering = all;
+            listener.onCovering(all);
+        }
+
         bar.setTranslationY(top);
         bar.setAlpha(Math.max(0, shrink * 2.5f - 1.5f));
         bar.setVisibility(shrink > .6f ? VISIBLE : INVISIBLE);
@@ -234,10 +246,16 @@ public class PlayerLayout extends FrameLayout {
         if (!name.contentEquals(title.getText())) title.setText(name);
         if (!by.contentEquals(artist.getText())) artist.setText(by);
         artist.setVisibility(by.isEmpty() ? GONE : VISIBLE);
-        playButton.setImageResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
-        playButton.setContentDescription(getContext().getString(playing ? R.string.pause : R.string.play));
-        done = Math.max(0, Math.min(1, part));
-        invalidate();
+        int icon = playing ? R.drawable.ic_pause : R.drawable.ic_play;
+        if (icon != playIcon) {
+            playIcon = icon;
+            playButton.setImageResource(icon);
+            playButton.setContentDescription(getContext().getString(playing ? R.string.pause : R.string.play));
+        }
+        float now = Math.max(0, Math.min(1, part));
+        if (now == done) return;
+        done = now;
+        if (shrink >= .98f) invalidate();   // the line is only there while it is small
     }
 
     /** Hides the page until the new video is there. */

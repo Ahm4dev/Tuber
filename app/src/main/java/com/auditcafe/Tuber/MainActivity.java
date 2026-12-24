@@ -59,7 +59,9 @@ import org.json.JSONObject;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -161,7 +163,11 @@ public class MainActivity extends Activity {
                 edge.requestLayout();
                 if (statusHeight != edges.top) {
                     statusHeight = edges.top;
-                    if (shorts != null) placeShorts();
+                    if (shorts != null) {
+                        placeShorts();
+                        addScripts(shorts);   // for what is loaded from now on
+                        shorts.run("document.documentElement?.style.setProperty('--tuber-top', '" + statusDp() + "px')");
+                    }
                 }
             }
             update();
@@ -260,12 +266,16 @@ public class MainActivity extends Activity {
         for (PageView page : pages()) addScripts(page);
     }
 
+    private static final Map<String, String> ASSETS = new HashMap<>();
+
     private String asset(String name) {
-        try {
-            return Blocker.text(getAssets().open(name));
-        } catch (IOException e) {
-            throw new IllegalStateException(e);   // it is part of the app
-        }
+        return ASSETS.computeIfAbsent(name, key -> {
+            try {
+                return Blocker.text(getAssets().open(key));
+            } catch (IOException e) {
+                throw new IllegalStateException(e);   // it is part of the app
+            }
+        });
     }
 
     private List<PageView> pages() {
@@ -300,8 +310,6 @@ public class MainActivity extends Activity {
         FrameLayout.LayoutParams place = (FrameLayout.LayoutParams) shorts.getLayoutParams();
         place.topMargin = -statusHeight;
         shorts.setLayoutParams(place);
-        addScripts(shorts);   // for what is loaded from now on
-        shorts.run("document.documentElement?.style.setProperty('--tuber-top', '" + statusDp() + "px')");
     }
 
     private int statusDp() {
@@ -717,6 +725,11 @@ public class MainActivity extends Activity {
         }
 
         @Override
+        public void onCovering(boolean all) {
+            stage.setCovered(all);
+        }
+
+        @Override
         public void onPlayPause() {
             if (watch == null) return;
             if (playing != watch) watch.run("window.tuberMedia?.('play')");
@@ -894,10 +907,12 @@ public class MainActivity extends Activity {
             onFullscreenChanged();
         }
 
+        private final Bitmap noPoster = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
+
         /** The grey play sign that would otherwise flash before each video. */
         @Override
         public Bitmap getDefaultVideoPoster() {
-            return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
+            return noPoster;
         }
 
         @Override
@@ -1314,7 +1329,7 @@ public class MainActivity extends Activity {
             app.prefs().edit().putString("last_url", lists.url)
                     .putLong("last_url_time", System.currentTimeMillis()).apply();
         }
-        CookieManager.getInstance().flush();
+        new Thread(() -> CookieManager.getInstance().flush(), "cookies").start();   // it waits for the disk
         boolean goOn = app.backgroundPlay() && playback.isActive();
         if (!goOn) playback.command("pause", 0);
         for (PageView page : pages()) if (!goOn || page != playing) page.onPause();

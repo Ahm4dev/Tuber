@@ -7,6 +7,7 @@ import org.json.JSONObject;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -30,7 +31,7 @@ final class Rules {
     /** What {@link #check} answers when the request may go on, or must not. */
     static final String PASS = null, BLOCK = "";
 
-    private static final int MAGIC = 0x54524C32;
+    private static final int MAGIC = 0x54524C33;
     private static final int ALL = 511;
     private static final int THIRD = 1, FIRST = 2, CASE = 4;
     private static final int DO_REPLACE = 0, DO_BLOCK = 1, DO_ALLOW = 2;
@@ -51,7 +52,9 @@ final class Rules {
     private final Rule[] rules;
     private final long[] hostKeys;   // sorted, each with the rule of the same index in hostRules
     private final int[] hostRules;
-    private final Map<Integer, int[]> byToken = new HashMap<>();
+    private final int[] tokens;      // sorted hashes of words; the rules of one are in tokenRules, from
+    private final int[] tokenStarts; // where this says to where it says for the next
+    private final int[] tokenRules;
     private final int[] anywhere;    // rules without a word to look them up by
     /** Selectors of what is to be hidden on m.youtube.com. */
     final String css;
@@ -103,8 +106,28 @@ final class Rules {
             hostKeys[i] = pairs[i][0];
             hostRules[i] = (int) pairs[i][1];
         }
-        words.forEach((token, list) -> byToken.put(token, ints(list)));
+        tokens = words.keySet().stream().mapToInt(Integer::intValue).sorted().toArray();
+        tokenStarts = new int[tokens.length + 1];
+        List<Integer> inOrder = new ArrayList<>();
+        for (int i = 0; i < tokens.length; i++) {
+            inOrder.addAll(words.get(tokens[i]));
+            tokenStarts[i + 1] = inOrder.size();
+        }
+        tokenRules = ints(inOrder);
         anywhere = ints(rest);
+    }
+
+    /** From a file, which has the order above ready. */
+    private Rules(Rule[] rules, String css, long[] hostKeys, int[] hostRules, int[] tokens, int[] tokenStarts,
+                  int[] tokenRules, int[] anywhere) {
+        this.rules = rules;
+        this.css = css;
+        this.hostKeys = hostKeys;
+        this.hostRules = hostRules;
+        this.tokens = tokens;
+        this.tokenStarts = tokenStarts;
+        this.tokenRules = tokenRules;
+        this.anywhere = anywhere;
     }
 
     /** Rules and hosts together. */
@@ -118,10 +141,8 @@ final class Rules {
     String check(String url, String host, int types, String method) {
         String lower = url.toLowerCase(Locale.ROOT);
         host = host.toLowerCase(Locale.ROOT);
-        List<String> parents = parents(host);
         boolean first = host.equals("youtube.com") || host.endsWith(".youtube.com");
-        long[] hashes = new long[parents.size()];
-        for (int i = 0; i < hashes.length; i++) hashes[i] = hash(parents.get(i));
+        long[] hashes = parents(host);
         Rule best = null;
         for (long hash : hashes) {
             int i = Arrays.binarySearch(hostKeys, hash);
@@ -136,9 +157,11 @@ final class Rules {
             if (!isWord(lower.charAt(i))) { i++; continue; }
             int hash = 7;
             for (; i < n && isWord(lower.charAt(i)); i++) hash = hash * 31 + lower.charAt(i);
-            int[] found = byToken.get(hash);
-            if (found == null) continue;
-            for (int r : found) best = better(best, rules[r], url, lower, hashes, types, first, method);
+            int found = Arrays.binarySearch(tokens, hash);
+            if (found < 0) continue;
+            for (int r = tokenStarts[found]; r < tokenStarts[found + 1]; r++) {
+                best = better(best, rules[tokenRules[r]], url, lower, hashes, types, first, method);
+            }
         }
         if (best == null || best.rank % 4 == DO_ALLOW) return PASS;
         return best.rank % 4 == DO_BLOCK ? BLOCK : best.replacement;
@@ -177,7 +200,15 @@ final class Rules {
         }
         if (filter.startsWith("|")) return matchHere(filter, 1, url, 0);
         if (filter.startsWith("*")) return matchHere(filter, 0, url, 0);
-        for (int at = 0; at <= url.length(); at++) if (matchHere(filter, 0, url, at)) return true;
+        char start = filter.charAt(0);
+        if (start == '^') {
+            for (int at = 0; at <= url.length(); at++) if (matchHere(filter, 0, url, at)) return true;
+            return false;
+        }
+        // Most places are ruled out by the first character, which indexOf looks for much faster.
+        for (int at = url.indexOf(start); at >= 0; at = url.indexOf(start, at + 1)) {
+            if (matchHere(filter, 0, url, at)) return true;
+        }
         return false;
     }
 
@@ -218,6 +249,8 @@ final class Rules {
         return c >= 'a' && c <= 'z' || c >= '0' && c <= '9';
     }
 
+    private static final Set<String> COMMON = Set.of("http", "https", "www", "com");
+
     /** The longest word that any matching address must contain whole, or 0. */
     private static int token(String filter) {
         String text = filter.toLowerCase(Locale.ROOT);
@@ -229,7 +262,7 @@ final class Rules {
             int hash = 7;
             for (; i < n && isWord(text.charAt(i)); i++) hash = hash * 31 + text.charAt(i);
             boolean whole = from > 0 && text.charAt(from - 1) != '*' && i < n && text.charAt(i) != '*';
-            if (whole && i - from > length && !text.substring(from, i).matches("https?|www|com")) {
+            if (whole && i - from > length && !COMMON.contains(text.substring(from, i))) {
                 best = hash;
                 length = i - from;
             }
@@ -237,19 +270,22 @@ final class Rules {
         return best;
     }
 
-    private static List<String> parents(String host) {
-        List<String> all = new ArrayList<>();
-        for (String part = host; ; ) {
-            all.add(part);
-            int dot = part.indexOf('.');
-            if (dot < 0) return all;
-            part = part.substring(dot + 1);
-        }
+    /** The hashes of a host and of every domain it is in. */
+    private static long[] parents(String host) {
+        int count = 1;
+        for (int i = 0; i < host.length(); i++) if (host.charAt(i) == '.') count++;
+        long[] all = new long[count];
+        for (int i = 0, from = 0; i < count; i++, from = host.indexOf('.', from) + 1) all[i] = hash(host, from);
+        return all;
     }
 
     private static long hash(String text) {
+        return hash(text, 0);
+    }
+
+    private static long hash(String text, int from) {
         long hash = 0xcbf29ce484222325L;
-        for (int i = 0; i < text.length(); i++) hash = (hash ^ text.charAt(i)) * 0x100000001b3L;
+        for (int i = from; i < text.length(); i++) hash = (hash ^ text.charAt(i)) * 0x100000001b3L;
         return hash;
     }
 
@@ -337,7 +373,7 @@ final class Rules {
                     .replace(refs.group(), refs.group(1) + keptRefs + ";")
                     .replace(calls.group(), calls.group(1) + keptCalls + ";")
                     .replace(words.group(), words.group(1) + keptWords + ";");
-        } catch (JSONException | RuntimeException e) {
+        } catch (Exception e) {
             return FOR_YOUTUBE + scripts;
         }
     }
@@ -664,41 +700,81 @@ final class Rules {
 
     // ---- A compact copy, which loads much faster ----
 
+    /**
+     * Everything is in the order it is needed in, so that reading it is little more than copying. The
+     * style sheet comes first, as {@link #readCss} wants nothing else.
+     */
     void write(DataOutputStream out) throws IOException {
         out.writeInt(MAGIC);
         writeText(out, css);
-        out.writeInt(rules.length);
-        for (Rule rule : rules) {
-            writeText(out, rule.filter);
+        StringBuilder filters = new StringBuilder();
+        int[] ranks = new int[rules.length];
+        int[] kinds = new int[rules.length];
+        List<Integer> special = new ArrayList<>();   // the few that have more to them
+        for (int i = 0; i < rules.length; i++) {
+            Rule rule = rules[i];
+            if (rule.filter != null) filters.append(rule.filter);
+            filters.append('\n');
+            ranks[i] = rule.rank;
+            kinds[i] = rule.types | rule.flags << 16;
+            if (rule.replacement != null || rule.filter != null && rule.hosts.length > 0
+                    || rule.notHosts.length > 0 || !rule.methods.isEmpty()) special.add(i);
+        }
+        writeText(out, filters.toString());
+        writeInts(out, ranks);
+        writeInts(out, kinds);
+        writeInts(out, ints(special));
+        for (int i : special) {
+            Rule rule = rules[i];
             writeText(out, rule.replacement);
-            out.writeInt(rule.rank);
-            out.writeShort(rule.types);
-            out.writeByte(rule.flags);
-            writeLongs(out, rule.hosts);
+            writeLongs(out, rule.filter == null ? NONE : rule.hosts);   // otherwise they are in hostKeys
             writeLongs(out, rule.notHosts);
             writeText(out, rule.methods.isEmpty() ? null : String.join(",", rule.methods));
         }
+        writeLongs(out, hostKeys);
+        writeInts(out, hostRules);
+        writeInts(out, tokens);
+        writeInts(out, tokenStarts);
+        writeInts(out, tokenRules);
+        writeInts(out, anywhere);
         out.writeInt(MAGIC);
     }
 
-    static Rules read(DataInputStream in) throws IOException {
+    static String readCss(DataInputStream in) throws IOException {
         if (in.readInt() != MAGIC) throw new IOException("Not a rules file");
-        String css = readText(in);
-        Rule[] rules = new Rule[in.readInt()];
-        for (int i = 0; i < rules.length; i++) {
+        return readText(in);
+    }
+
+    static Rules read(DataInputStream in) throws IOException {
+        String css = readCss(in);
+        String filters = readText(in);
+        int[] ranks = readInts(in);
+        int[] kinds = readInts(in);
+        if (filters == null || kinds.length != ranks.length) throw new IOException("Damaged rules file");
+        Rule[] rules = new Rule[ranks.length];
+        for (int i = 0, from = 0; i < rules.length; i++) {
+            int to = filters.indexOf('\n', from);
+            if (to < 0) throw new IOException("Damaged rules file");
             Rule rule = rules[i] = new Rule();
-            rule.filter = readText(in);
+            if (to > from) rule.filter = filters.substring(from, to);
+            rule.rank = ranks[i];
+            rule.types = kinds[i] & 0xFFFF;
+            rule.flags = kinds[i] >> 16;
+            from = to + 1;
+        }
+        for (int i : readInts(in)) {
+            if (i < 0 || i >= rules.length) throw new IOException("Damaged rules file");
+            Rule rule = rules[i];
             rule.replacement = readText(in);
-            rule.rank = in.readInt();
-            rule.types = in.readShort();
-            rule.flags = in.readByte();
             rule.hosts = readLongs(in);
             rule.notHosts = readLongs(in);
             String methods = readText(in);
             if (methods != null) rule.methods = List.of(methods.split(","));
         }
-        if (in.readInt() != MAGIC) throw new IOException("Damaged rules file");
-        return new Rules(rules, css);
+        Rules all = new Rules(rules, css, readLongs(in), readInts(in), readInts(in), readInts(in), readInts(in), readInts(in));
+        if (in.readInt() != MAGIC || all.hostRules.length != all.hostKeys.length
+                || all.tokenStarts.length != all.tokens.length + 1) throw new IOException("Damaged rules file");
+        return all;
     }
 
     private static void writeText(DataOutputStream out, String text) throws IOException {
@@ -710,10 +786,14 @@ final class Rules {
     private static String readText(DataInputStream in) throws IOException {
         int length = in.readInt();
         if (length < 0) return null;
-        if (length > 4_000_000) throw new IOException("Damaged rules file");
-        byte[] bytes = new byte[length];
+        return new String(bytes(in, length, 1), java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    private static byte[] bytes(DataInputStream in, int count, int size) throws IOException {
+        if (count < 0 || count > 8_000_000 / size) throw new IOException("Damaged rules file");
+        byte[] bytes = new byte[count * size];
         in.readFully(bytes);
-        return new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+        return bytes;
     }
 
     private static void writeLongs(DataOutputStream out, long[] values) throws IOException {
@@ -724,9 +804,22 @@ final class Rules {
     private static long[] readLongs(DataInputStream in) throws IOException {
         int length = in.readInt();
         if (length == 0) return NONE;
-        if (length < 0 || length > 1_000_000) throw new IOException("Damaged rules file");
+        byte[] bytes = bytes(in, length, 8);
         long[] values = new long[length];
-        for (int i = 0; i < length; i++) values[i] = in.readLong();
+        ByteBuffer.wrap(bytes).asLongBuffer().get(values);
+        return values;
+    }
+
+    private static void writeInts(DataOutputStream out, int[] values) throws IOException {
+        out.writeInt(values.length);
+        for (int value : values) out.writeInt(value);
+    }
+
+    private static int[] readInts(DataInputStream in) throws IOException {
+        int length = in.readInt();
+        byte[] bytes = bytes(in, length, 4);
+        int[] values = new int[length];
+        ByteBuffer.wrap(bytes).asIntBuffer().get(values);
         return values;
     }
 }

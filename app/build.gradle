@@ -12,8 +12,8 @@ android {
         applicationId 'com.auditcafe.Tuber'
         minSdk 26
         targetSdk 37
-        versionCode 12
-        versionName '1.4.24'
+        versionCode 13
+        versionName '1.4.25'
     }
     signingConfigs {
         if (keyFile.exists()) release {
@@ -38,7 +38,41 @@ android {
     compileOptions { sourceCompatibility 17; targetCompatibility 17 }
 }
 
+// The ad blocker that comes with the app is prepared here, see Bundle.java.
+abstract class BundleBlocker extends DefaultTask {
+    @InputDirectory @PathSensitive(PathSensitivity.RELATIVE) abstract DirectoryProperty getLists()
+    @Classpath abstract ConfigurableFileCollection getTool()
+    @OutputDirectory abstract DirectoryProperty getOutput()
+    @Inject abstract ExecOperations getExec()
+
+    @TaskAction void run() {
+        exec.javaexec {
+            it.classpath = tool
+            it.mainClass = 'com.auditcafe.Tuber.Bundle'
+            it.args lists.get().asFile.path, output.get().asFile.path
+        }
+    }
+}
+
+configurations { bundler }
+
+def compileBundler = tasks.register('compileBundler', JavaCompile) {
+    source files('src/main/java/com/auditcafe/Tuber/Rules.java', 'src/bundle/java')
+    classpath = configurations.bundler
+    destinationDirectory = layout.buildDirectory.dir('bundler')
+    options.release = 17
+}
+
+androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+    def bundle = tasks.register("bundleBlocker${variant.name.capitalize()}", BundleBlocker) {
+        lists = layout.projectDirectory.dir('blocker')
+        tool.from(compileBundler.flatMap { it.destinationDirectory }, configurations.bundler)
+    }
+    variant.sources.assets.addGeneratedSourceDirectory(bundle) { it.output }
+}
+
 dependencies {
+    bundler 'org.json:json:20261213'
     implementation 'androidx.webkit:webkit:1.18.0'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20261213'

@@ -20,6 +20,7 @@ import android.os.IBinder;
 import android.os.PowerManager;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -40,6 +41,8 @@ public class PlaybackService extends Service {
     private MediaSession session;
     private PowerManager.WakeLock wakeLock;
     private boolean awake;
+    private List<Object> described;   // what the metadata says at present
+    private List<Object> notified;    // and the notification
 
     private final BroadcastReceiver unplugged = new BroadcastReceiver() {
         @Override
@@ -141,16 +144,7 @@ public class PlaybackService extends Service {
             wakeLock.acquire(GAP_MS);   // the next video has to load, with the screen off as well
         }
 
-        MediaMetadata.Builder metadata = new MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE, title())
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, playback.artist);
-        if (playback.duration > 0 && !Double.isInfinite(playback.duration)) {
-            metadata.putLong(MediaMetadata.METADATA_KEY_DURATION, (long) (playback.duration * 1000));
-        }
-        if (playback.artwork != null) {
-            metadata.putBitmap(MediaMetadata.METADATA_KEY_ART, playback.artwork);
-        }
-        session.setMetadata(metadata.build());
+        describe();
 
         long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
                 | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_STOP;
@@ -163,7 +157,28 @@ public class PlaybackService extends Service {
                         playback.positionMs, playback.playing ? (float) playback.rate : 0f,
                         playback.positionTime)
                 .build());
+        // Both carry a picture to other processes, and the page has something to say several times for each video.
+        List<Object> now = Arrays.asList(title(), playback.artist, playback.artwork, playback.playing,
+                playback.canNext, playback.canPrevious);
+        if (now.equals(notified)) return;
+        notified = now;
         getSystemService(NotificationManager.class).notify(NOTIFICATION, notification());
+    }
+
+    private void describe() {
+        List<Object> now = Arrays.asList(title(), playback.artist, playback.artwork, playback.duration);
+        if (now.equals(described)) return;
+        described = now;
+        MediaMetadata.Builder metadata = new MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, title())
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, playback.artist);
+        if (playback.duration > 0 && !Double.isInfinite(playback.duration)) {
+            metadata.putLong(MediaMetadata.METADATA_KEY_DURATION, (long) (playback.duration * 1000));
+        }
+        if (playback.artwork != null) {
+            metadata.putBitmap(MediaMetadata.METADATA_KEY_ART, playback.artwork);
+        }
+        session.setMetadata(metadata.build());
     }
 
     private void showNotification() {
