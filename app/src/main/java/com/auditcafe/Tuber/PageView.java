@@ -35,6 +35,8 @@ public class PageView extends WebView {
     boolean unseen;
     /** page.js runs in it, so it can be told where to go. */
     boolean alive;
+    /** It is busy getting ready, which keeps the thread that all pages share. */
+    boolean loading;
     long loadedAt;
     final List<ScriptHandler> scripts = new ArrayList<>();
 
@@ -48,6 +50,7 @@ public class PageView extends WebView {
         stale = false;
         waiting = false;
         alive = false;
+        loading = true;
         loadedAt = SystemClock.elapsedRealtime();
         at(address);
         super.loadUrl(address);

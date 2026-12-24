@@ -1,26 +1,45 @@
 package com.auditcafe.Tuber;
 
+import android.animation.ValueAnimator;
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.VelocityTracker;
+import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 
-/** The panel behind "More", which slides up from the bottom. */
+/** The panel behind "More", which slides up from the bottom and can be pulled down again. */
 class Sheet {
+    private static final int SHADOW = 0x73;   // how dark the page behind it gets, up to 0xFF
+
     private final Activity activity;
     private final Palette palette;
     private final Dialog dialog;
     private final LinearLayout rows;
-    private final FrameLayout shade;
+    private final ScrollView panel;   // holds the rows
+    private final Shade shade;
+    private final ColorDrawable shadow = new ColorDrawable(Color.BLACK);
     private final float dp;
+    private ValueAnimator motion;
+    private float down;               // how far the panel is from its place
+    private boolean closing;
 
     Sheet(Activity activity, Palette palette) {
         this.activity = activity;
@@ -28,23 +47,39 @@ class Sheet {
         dp = activity.getResources().getDisplayMetrics().density;
         rows = new LinearLayout(activity);
         rows.setOrientation(LinearLayout.VERTICAL);
-        rows.setPadding(0, (int) (18 * dp), 0, (int) (22 * dp));
+        rows.setPadding(0, (int) (8 * dp), 0, (int) (22 * dp));
         GradientDrawable shape = new GradientDrawable();
         shape.setColor(palette.raised);
         float round = 26 * dp;
         shape.setCornerRadii(new float[] {round, round, round, round, 0, 0, 0, 0});
         rows.setBackground(shape);
-        dialog = new Dialog(activity);
+        View handle = new View(activity);   // shows that it can be pulled
+        GradientDrawable bar = new GradientDrawable();
+        bar.setColor(palette.muted);
+        bar.setCornerRadius(2 * dp);
+        handle.setBackground(bar);
+        handle.setAlpha(.45f);
+        LinearLayout.LayoutParams middle = new LinearLayout.LayoutParams((int) (32 * dp), (int) (4 * dp));
+        middle.gravity = Gravity.CENTER_HORIZONTAL;
+        middle.bottomMargin = (int) (8 * dp);
+        rows.addView(handle, middle);
+        dialog = new Dialog(activity) {
+            @Override
+            public void cancel() {   // "back"
+                close();
+            }
+        };
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        android.widget.ScrollView scroll = new android.widget.ScrollView(activity);
-        scroll.addView(rows);
+        panel = new ScrollView(activity);
+        panel.setVerticalScrollBarEnabled(false);
+        panel.addView(rows);
         // The shade is drawn here: with the system's own, its buttons would be white on a white sheet.
-        shade = new FrameLayout(activity);
-        shade.setBackgroundColor(0x73000000);
-        shade.setOnClickListener(v -> dialog.dismiss());
+        shade = new Shade(activity);
+        shade.setBackground(shadow);
+        shade.setOnClickListener(v -> close());
         rows.setClickable(true);
         int width = activity.getResources().getDisplayMetrics().widthPixels;
-        shade.addView(scroll, new FrameLayout.LayoutParams(
+        shade.addView(panel, new FrameLayout.LayoutParams(
                 width > 600 * dp ? (int) (560 * dp) : ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
         dialog.setContentView(shade);
@@ -62,7 +97,7 @@ class Sheet {
             row.addView(end);
         }
         row.setOnClickListener(v -> {
-            dialog.dismiss();
+            close();
             action.run();
         });
         return this;
@@ -98,7 +133,7 @@ class Sheet {
         mark.setButtonTintList(ColorStateList.valueOf(chosen ? palette.accent : palette.muted));
         row.addView(mark);
         row.setOnClickListener(v -> {
-            dialog.dismiss();
+            close();
             action.run();
         });
         return this;
@@ -141,6 +176,7 @@ class Sheet {
         text.setText(label);
         text.setTextSize(16);
         text.setTextColor(palette.ink);
+        text.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);   // "720p" too, among words in Arabic
         row.addView(text, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         row.setEnabled(enabled);
         row.setAlpha(enabled ? 1 : .4f);
@@ -167,7 +203,7 @@ class Sheet {
             int buttons = insets == null ? 0 : insets.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom;
             int top = insets == null ? 0 : insets.getInsets(android.view.WindowInsets.Type.statusBars()).top;
             shade.setPadding(0, top, 0, 0);   // a long sheet stops below the clock
-            rows.setPadding(0, (int) (18 * dp), 0, buttons + (int) (12 * dp));
+            rows.setPadding(0, rows.getPaddingTop(), 0, buttons + (int) (12 * dp));
             android.view.WindowInsetsController bars = window.getInsetsController();
             int light = android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
             if (bars != null) bars.setSystemBarsAppearance(palette.dark ? 0 : light, light);
@@ -175,12 +211,92 @@ class Sheet {
             window.getDecorView().setSystemUiVisibility(
                     palette.dark ? 0 : android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         }
+        panel.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {   // its height is known from here on
+                panel.getViewTreeObserver().removeOnPreDrawListener(this);
+                place(panel.getHeight());
+                move(0, 260);
+                return true;
+            }
+        });
         dialog.show();
-        shade.setAlpha(0);
-        shade.animate().alpha(1).setDuration(160).start();
-        rows.setTranslationY(220 * dp);
-        rows.setAlpha(0);
-        rows.animate().translationY(0).alpha(1).setDuration(220)
-                .setInterpolator(new android.view.animation.DecelerateInterpolator(2)).start();
+    }
+
+    /** Slides down out of sight. What lies behind it can already be used meanwhile. */
+    private void close() {
+        if (closing) return;
+        closing = true;
+        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+        move(panel.getHeight(), 180);
+    }
+
+    private void move(float to, long ms) {
+        if (motion != null) motion.cancel();
+        motion = ValueAnimator.ofFloat(down, to);
+        motion.setDuration(ms);
+        motion.setInterpolator(new DecelerateInterpolator(closing ? 1.2f : 2));
+        motion.addUpdateListener(a -> {
+            place((float) a.getAnimatedValue());
+            // Android has removed the window itself if that of the app is gone.
+            if (closing && a.getAnimatedFraction() == 1 && !activity.isDestroyed()) dialog.dismiss();
+        });
+        motion.start();
+    }
+
+    private void place(float way) {
+        down = way;
+        panel.setTranslationY(way);
+        shadow.setAlpha(Math.round(SHADOW * (1 - Math.min(1, way / Math.max(1, panel.getHeight())))));
+    }
+
+    /** All around the panel: a tap closes that, and a finger that pulls the panel down takes it along. */
+    private final class Shade extends FrameLayout {
+        private final int slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
+        private final int fling = ViewConfiguration.get(getContext()).getScaledMinimumFlingVelocity() * 6;
+        private final VelocityTracker speed = VelocityTracker.obtain();
+        private float fromX, fromY;
+        private boolean pulling;
+
+        Shade(Context context) {
+            super(context);
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent event) {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                fromX = event.getX();
+                fromY = event.getY();
+                pulling = false;
+                speed.clear();
+            }
+            speed.addMovement(event);
+            float way = event.getY() - fromY;
+            // The rows scroll as well if there are too many for the screen.
+            if (way > slop && way > Math.abs(event.getX() - fromX) && !panel.canScrollVertically(-1)) {
+                pulling = true;
+                fromY = event.getY() - down;
+                if (motion != null) motion.cancel();
+            }
+            return pulling;
+        }
+
+        @SuppressLint("ClickableViewAccessibility")   // taps go the usual way
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            if (!pulling) return super.onTouchEvent(event);
+            speed.addMovement(event);
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_MOVE -> place(Math.max(0, event.getY() - fromY));
+                case MotionEvent.ACTION_UP -> {
+                    speed.computeCurrentVelocity(1000);
+                    float now = speed.getYVelocity();
+                    if (now > fling || now > -fling && down > panel.getHeight() * .4f) close(); else move(0, 200);
+                }
+                case MotionEvent.ACTION_CANCEL -> move(0, 200);
+                default -> { }
+            }
+            return true;
+        }
     }
 }

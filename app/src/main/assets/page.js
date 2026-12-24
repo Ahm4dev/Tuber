@@ -1,6 +1,6 @@
 // Runs before the page's own scripts. The app puts these in front of it: ROLE ("lists", "shorts" or
 // "watch"; each is a page of its own, so that none loses its place), CSS, BLOCKING (whether an ad
-// blocker is on), QUALITY (lines of Shorts, 0 for automatic) and HOLD (see "No white flash").
+// blocker is on) and QUALITY (lines of Shorts, 0 for automatic).
 if (window.top === window && !window.tuberOpen) {
   const native = window.tuberNative;
   const post = (message) => native?.postMessage(JSON.stringify(message));
@@ -26,11 +26,17 @@ if (window.top === window && !window.tuberOpen) {
     if (document.documentElement) add(); else addEventListener("DOMContentLoaded", add);
   }
 
+  // The look that was chosen on the site, which keeps it in this cookie; without one it follows the phone.
+  const chosenLook = () => {
+    const flags = parseInt(document.cookie.match(/\bPREF=(?:[^;]*&)?f6=([\da-f]+)/)?.[1] || "0", 16);
+    return flags & 0x80000 ? "light" : flags & 0x400 ? "dark" : "";
+  };
+
   // ---- No white flash in the dark ----
-  // The site is white until it has fetched its dark style sheet. The page stays dark and empty for
-  // that long; not for people who chose the light look on a dark phone, whom HOLD leaves out.
-  let holding = HOLD && ROLE !== "shorts" && matchMedia("(prefers-color-scheme: dark)").matches
-    && location.hostname === "m.youtube.com";
+  // The site is white until it has fetched its dark style sheet. The page stays dark and empty for that long.
+  const look = chosenLook();
+  let holding = ROLE !== "shorts" && location.hostname === "m.youtube.com"
+    && (look ? look === "dark" : matchMedia("(prefers-color-scheme: dark)").matches);
   if (holding) {
     const hold = (on) => document.documentElement?.classList.toggle("tuber-hold", on);
     let loaded = 0;
@@ -150,36 +156,55 @@ if (window.top === window && !window.tuberOpen) {
     };
   }
 
-  // ---- Quality of Shorts ----
-  // The site has no choice of quality for them. Its player reads one from its storage, though, so
-  // in this page it finds there what was chosen in the app; ordinary videos keep their own.
+  // ---- Quality ----
+  // The site's player keeps the quality that was last chosen, as a number of lines, in the page's storage.
+  const NAMES = { 2160: "hd2160", 1440: "hd1440", 1080: "hd1080", 720: "hd720", 480: "large", 360: "medium", 240: "small", 144: "tiny" };
+  const KEY = "yt-player-quality";
+  const entry = (lines) => {
+    const now = Date.now();
+    return JSON.stringify({ data: JSON.stringify({ quality: lines, previousQuality: lines }), creation: now, expiration: now + 3e10 });
+  };
+  // For the video that is there already.
+  const setQuality = (it, choice) => {
+    if (!choice) { it?.setPlaybackQualityRange?.("auto", "auto"); return; }
+    const have = it?.getAvailableQualityLevels?.() || [];
+    const lines = Object.keys(NAMES).map(Number).filter((n) => have.includes(NAMES[n]));
+    if (!lines.length) return;
+    const best = Math.max(...lines.filter((n) => n <= choice), Math.min(...lines));   // or the nearest below
+    if (it.getPlaybackQuality?.() !== NAMES[best]) it.setPlaybackQualityRange?.(NAMES[best], NAMES[best]);
+  };
+  let tellQuality = () => {};
   if (ROLE === "shorts") {
-    const NAMES = { 2160: "hd2160", 1440: "hd1440", 1080: "hd1080", 720: "hd720", 480: "large", 360: "medium", 240: "small", 144: "tiny" };
-    const KEY = "yt-player-quality";
+    // The site has no choice of quality for them, but the same player: in this page it finds in the
+    // storage what was chosen in the app for Shorts, and does not touch what ordinary videos have there.
     const read = Storage.prototype.getItem;
     const write = Storage.prototype.setItem;
     let choice = QUALITY;
     Storage.prototype.getItem = function (key) {
       if (key !== KEY) return read.call(this, key);
-      if (!choice) return null;
-      const now = Date.now();
-      return JSON.stringify({ data: JSON.stringify({ quality: choice, previousQuality: choice }), creation: now, expiration: now + 3e10 });
+      return choice ? entry(choice) : null;
     };
     Storage.prototype.setItem = function (key, value) {
       if (key !== KEY) write.call(this, key, value);
     };
-    const apply = () => {
-      const it = shortsPlayer();
-      if (!choice) { it?.setPlaybackQualityRange?.("auto", "auto"); return; }
-      const have = it?.getAvailableQualityLevels?.() || [];
-      const lines = Object.keys(NAMES).map(Number).filter((n) => have.includes(NAMES[n]));
-      if (!lines.length) return;
-      const best = Math.max(...lines.filter((n) => n <= choice), Math.min(...lines));   // or the nearest below
-      if (it.getPlaybackQuality?.() !== NAMES[best]) it.setPlaybackQualityRange?.(NAMES[best], NAMES[best]);
-    };
     // For one that was fetched before the choice was made.
-    document.addEventListener("playing", () => { if (choice && !waiting) apply(); }, true);
-    window.tuberQuality = (lines) => { choice = lines; apply(); };
+    document.addEventListener("playing", () => { if (choice && !waiting) setQuality(shortsPlayer(), choice); }, true);
+    window.tuberQuality = (lines) => { choice = lines; setQuality(shortsPlayer(), choice); };
+  } else {
+    // For ordinary videos the app and the menu in the player share that place, so that both always agree.
+    window.tuberQuality = (lines) => {
+      setQuality(player(), lines);
+      localStorage.setItem(KEY, entry(lines));   // last, as the player only knows of what this video has
+      tellQuality();
+    };
+    let told;
+    tellQuality = () => {
+      let now = 0;
+      try { now = Number(JSON.parse(JSON.parse(localStorage.getItem(KEY)).data).quality) || 0; } catch { /* none yet */ }
+      if (now === told) return;
+      told = now;
+      post({ quality: now });
+    };
   }
 
   // ---- Sound ----
@@ -506,10 +531,19 @@ if (window.top === window && !window.tuberOpen) {
   };
 
   const player = () => document.querySelector("#movie_player");
+  // The site's buttons on both sides of "play" keep to the playlist. The player itself knows nothing
+  // of it: asked for the next video, it goes to one that is suggested.
+  const button = (action) => {
+    if (ROLE !== "watch") return null;
+    const one = document.querySelectorAll(".player-middle-controls-prev-next-button")[action === "next" ? 1 : 0];
+    return one?.getAttribute("aria-disabled") === "true" ? null : one;
+  };
+  const has = (action) => !!handlers[action + "track"] || !!button(action);
   // A silent video counts only where one is watched; elsewhere it is a preview.
   const usable = (element) => element && element.isConnected && element.currentSrc && !waiting
     && !element.closest("ytm-video-preview") && (ROLE !== "lists" || !element.muted);
   let queued = 0;
+  let around = "";   // whether there is a next and a previous one, as last sent
   function report() {
     if (!queued) queued = setTimeout(send, 60);
   }
@@ -522,17 +556,19 @@ if (window.top === window && !window.tuberOpen) {
     }
     if (!sent && media.paused) return;   // nothing has played yet
     sent = true;
+    tellQuality();   // it may just have been changed in the player's menu
     const id = idOf(new URL(location.href));
-    const list = new URLSearchParams(location.search).has("list");
+    const live = player()?.getVideoData?.()?.isLive;   // then it says an hour more than there is
+    around = [has("next"), has("previous")].join();
     post({ media: {
       active: true,
       playing: !media.paused && !media.ended,
       title: metadata?.title || document.title.replace(/ - YouTube$/, ""),
       artist: metadata?.artist || "",
       artwork: id ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : "",
-      next: !!handlers.nexttrack || (ROLE === "watch" && !!player()?.nextVideo),
-      previous: !!handlers.previoustrack || (ROLE === "watch" && list && !!player()?.previousVideo),
-      duration: Number.isFinite(media.duration) ? media.duration : 0,
+      next: has("next"),
+      previous: has("previous"),
+      duration: !live && Number.isFinite(media.duration) ? media.duration : 0,
       position: media.currentTime,
       rate: media.playbackRate,
       width: media.videoWidth || 0,
@@ -550,13 +586,14 @@ if (window.top === window && !window.tuberOpen) {
       report();
     }, true);
   }
-  setInterval(() => { if (sent && !usable(media)) report(); }, 3000);
+  setInterval(() => {
+    if (sent && (!usable(media) || around !== [has("next"), has("previous")].join())) report();
+  }, 3000);
 
   window.tuberMedia = (action, seconds) => {
-    if (action === "next") {
-      if (handlers.nexttrack) handlers.nexttrack({ action: "nexttrack" }); else player()?.nextVideo?.();
-    } else if (action === "previous") {
-      if (handlers.previoustrack) handlers.previoustrack({ action: "previoustrack" }); else player()?.previousVideo?.();
+    if (action === "next" || action === "previous") {
+      const handler = handlers[action + "track"];
+      if (handler) handler({ action: action + "track" }); else button(action)?.click();
     } else if (action === "pause") {
       for (const element of document.querySelectorAll("video, audio")) element.pause();
     } else if (!media) return;
@@ -617,6 +654,16 @@ if (window.top === window && !window.tuberOpen) {
     post({ face });
   };
 
+  // ---- The first videos of a list can be seen: from now on the app may load its other pages ----
+  let shown = false;
+  const tellShown = () => {
+    if (shown || !document.querySelector('ytm-browse a[href^="/watch"], ytm-search a[href^="/watch"]')) return;
+    shown = true;
+    // Those would use the same thread, so not before this page has drawn itself and has time to spare.
+    const idle = window.requestIdleCallback || ((work) => later(300, work));
+    requestAnimationFrame(() => idle(() => post({ shown }), { timeout: 5000 }));
+  };
+
   // ---- The app's navigation bar ----
   const TABS = {
     home: [".pivot-w2w", "/"],
@@ -650,7 +697,7 @@ if (window.top === window && !window.tuberOpen) {
     const now = getComputedStyle(document.documentElement).backgroundColor;
     if (now === color || !/^rgb\(/.test(now)) return;
     color = now;
-    post({ color: now.match(/\d+/g).slice(0, 3).map(Number) });
+    post({ color: now.match(/\d+/g).slice(0, 3).map(Number), chosen: chosenLook() !== "" });
   }
 
   // Where the picture is, as parts of the page's width.
@@ -758,10 +805,10 @@ if (window.top === window && !window.tuberOpen) {
     new MutationObserver(tint).observe(document.documentElement, { attributes: true });
     let busy = false;
     let sizes = null;
-    const look = () => {
+    const check = () => {
       busy = false;
       closeInvitation();
-      if (ROLE === "lists") { invite(); showFace(); }
+      if (ROLE === "lists") { tellShown(); invite(); showFace(); }
       if (ROLE !== "watch") return;
       const area = document.querySelector("#player-container-id");
       if (area && area !== sizes?.area) {
@@ -773,12 +820,15 @@ if (window.top === window && !window.tuberOpen) {
     new MutationObserver(() => {
       if (busy) return;
       busy = true;
-      later(120, look);
+      later(120, check);
     }).observe(document.body, { childList: true, subtree: true });
-    look();
+    check();
     if (ROLE === "watch" && location.pathname === "/watch") ready(new URL(location.href), turn);
   };
-  if (location.hostname === "m.youtube.com") post({ alive: true });
+  if (location.hostname === "m.youtube.com") {
+    post({ alive: true });
+    tellQuality();
+  }
   if (document.readyState === "loading") addEventListener("DOMContentLoaded", start); else start();
   addEventListener("load", tint);
   addEventListener("pageshow", (event) => { if (event.persisted) { color = ""; tint(); } });

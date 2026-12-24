@@ -23,6 +23,8 @@ ytm-compact-video-renderer:active, yt-lockup-view-model:active {
 
 /* ---- Text: the phone's own typeface, as in any app ---- */
 body, button, input, h1, h2, h3, h4 { font-family: system-ui, sans-serif !important; }
+/* The site's newer parts each ask for theirs. Not those of the player: subtitles have a choice of their own. */
+[class^="yt"]:not([class^="ytp-"]), [class*=" yt"]:not([class*="ytp-"]) { font-family: system-ui, sans-serif !important; }
 
 /* ---- Links and dialogs that only lead to another app. page.js closes the dialog itself. ---- */
 a[href^="intent:"], a[href^="vnd.youtube:"] { display: none !important; }
@@ -31,7 +33,14 @@ yt-list-item-view-model:has(a[href^="intent:"]) { display: none !important; }
   visibility: hidden !important;
 }
 
-/* ---- Large cards: home, subscriptions, search ---- */
+/* ---- Large cards: home, subscriptions, search. The site has them in two kinds, which look alike here. ---- */
+.ytLockupViewModelFullbleed { width: calc(100% - 24px) !important; margin-inline: 12px !important; }
+.ytLockupViewModelFullbleed .ytLockupViewModelMetadata { margin-inline: 0 !important; }
+.ytLockupViewModelVertical .ytLockupMetadataViewModelTitle {
+  font-size: 15.5px !important; font-weight: 600 !important; line-height: 1.42 !important; max-height: 2.84em !important;
+}
+.ytLockupViewModelVertical .ytContentMetadataViewModelHost { font-size: 12.5px !important; line-height: 1.5 !important; }
+.ytLockupViewModelVertical yt-thumbnail-view-model { border-radius: 16px !important; }
 ytm-rich-item-renderer:has(> ytm-video-with-context-renderer) { padding-inline: 0 !important; margin-inline: 0 !important; }
 ytm-video-with-context-renderer ytm-media-item { display: block; padding: 0 12px 4px !important; }
 :is(ytm-video-with-context-renderer, ytm-compact-radio-renderer, ytm-compact-playlist-renderer)
@@ -45,6 +54,9 @@ ytm-video-with-context-renderer ytm-media-item { display: block; padding: 0 12px
 :is(ytm-video-with-context-renderer, ytm-compact-radio-renderer, ytm-compact-playlist-renderer) ytm-badge-and-byline-renderer {
   font-size: 12.5px !important; line-height: 1.5 !important; margin-top: 3px !important;
 }
+
+/* The button in front of the row of subjects has corners unlike the others. */
+.more-drawer .chip-container { border-radius: 8px !important; }
 
 /* ---- Small cards and shelves ---- */
 ytm-compact-thumbnail, ytm-video-card-renderer ytm-thumbnail-cover, ytm-video-card-renderer .video-card-image,
