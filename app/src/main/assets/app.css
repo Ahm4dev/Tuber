@@ -85,7 +85,6 @@ html:has(body.page-shorts), body.page-shorts { background: #000 !important; }
 }
 .page-shorts ytm-home-logo, .page-shorts .logo-in-player-endpoint { visibility: hidden !important; }
 .page-shorts .ytTopBarViewModelTrailingButtons > :last-child c3-icon, .page-shorts .reel-player-overlay-top-bar c3-icon { transform: rotate(90deg); }
-.page-shorts .ytReelPlayerOverlayViewModelMetadataContainer { position: relative; }
 .page-shorts yt-reel-metapanel-view-model { text-shadow: 0 0 2px rgba(0, 0, 0, .8), 0 1px 5px rgba(0, 0, 0, .65); }
 .page-shorts .ytReelChannelBarViewModelChannelName { font-size: 15.5px !important; font-weight: 500 !important; }
 .page-shorts .ytReelChannelBarViewModelReelSubscribeButton button {
@@ -108,9 +107,6 @@ html:has(body.page-shorts), body.page-shorts { background: #000 !important; }
 .page-shorts reel-action-bar-view-model > button-view-model:nth-last-of-type(1) { order: 2; }
 .page-shorts reel-action-bar-view-model > pivot-button-view-model { order: 3; }
 html.tuber-saving bottom-sheet-container, html.tuber-sharing bottom-sheet-container { opacity: 0 !important; }
-.page-shorts .ytProgressBarLineProgressBarPlayed, .page-shorts .ytProgressBarPlayheadProgressBarPlayheadDot {
-  background: #ff3b4a !important;
-}
 
 /* ---- The silent preview lies exactly on its picture ---- */
 /* (placed by its left side, which right-to-left pages ignore while there is a right side) */
@@ -130,13 +126,141 @@ html.tuber-mini ytm-app { padding-bottom: 80px !important; }
 ytm-video-with-context-renderer, ytm-rich-item-renderer { contain-intrinsic-size: auto 340px; }
 html:not(.tuber-still) :is(ytm-video-with-context-renderer, ytm-rich-item-renderer) { content-visibility: auto; }
 
-/* ---- One time bar under every Short; the site leaves it out of those under half a minute ---- */
-.page-shorts yt-progress-bar { display: none !important; }
-#tuber-time { position: fixed; left: 0; right: 0; bottom: 0; height: 20px; z-index: 3; direction: ltr; touch-action: pan-y; }
-#tuber-time::before, #tuber-time > i { content: ""; position: absolute; left: 0; bottom: 0; width: 100%; height: 3px; }
-#tuber-time::before { background: rgba(255, 255, 255, .28); }
-#tuber-time > i { background: #ff3b4a; transform-origin: 0 50%; transform: scaleX(0); }
-#tuber-time.held::before, #tuber-time.held > i { height: 7px; }
+/* ---- One time bar under every Short, see page.js. The site leaves its own out of those under half a minute, ---- */
+/* and has a box for it that lifts the name and the buttons whenever a Short is paused. */
+.page-shorts yt-mweb-shorts-player-controls, .page-shorts yt-progress-bar { display: none !important; }
+#tuber-time {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 3px; z-index: 1; direction: ltr; pointer-events: none;
+  background: rgba(255, 255, 255, .3); transition: height .12s;
+}
+#tuber-time > i { position: absolute; inset: 0; background: #ff3b4a; transform-origin: 0 50%; transform: scaleX(0); }
+#tuber-time > b {
+  position: absolute; bottom: 26px; left: 50%; transform: translateX(-50%); padding: 6px 14px; border-radius: 18px;
+  background: rgba(0, 0, 0, .62); color: #fff; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums;
+  white-space: nowrap; opacity: 0; transition: opacity .12s;
+}
+#tuber-time.held { height: 8px; }
+#tuber-time.held > b { opacity: 1; }
+
+/* ---- Comments, the same in videos and in Shorts: close together, with small pictures ---- */
+/* The site is changing the first letter of such names from a large to a small one, so both are here. */
+ytm-engagement-panel .engagement-panel-section-list-header { padding: 4px 16px !important; border-color: transparent !important; }
+ytm-engagement-panel .engagement-panel-section-list-header-title { font-size: 17px !important; font-weight: 600 !important; line-height: 1.4 !important; }
+ytm-comments-header-renderer, ytm-comment-simplebox-renderer, ytm-engagement-panel ytm-item-section-renderer { border: 0 !important; }
+.YtmCommentSimpleboxRendererHost, .ytmCommentSimpleboxRendererHost {
+  gap: 12px !important; padding: 6px 16px 10px !important; margin: 0 !important; border: 0 !important;
+}
+ytm-comment-simplebox-renderer ytm-profile-icon { width: 34px !important; height: 34px !important; margin: 0 !important; }
+.YtmCommentSimpleboxRendererInput, .ytmCommentSimpleboxRendererInput {
+  height: auto !important; min-height: 38px !important; padding: 0 16px !important; box-sizing: border-box !important;
+  border: 0 !important; border-radius: 19px !important; background: rgba(128, 128, 128, .18) !important; font-size: 14px !important;
+}
+.YtmCommentThreadRendererHost, .ytmCommentThreadRendererHost { padding: 0 !important; border: 0 !important; }
+.YtmCommentRendererHost, .ytmCommentRendererHost { --face: 34px; padding: 10px 16px 2px !important; }
+.YtmCommentRendererIconContainer, .ytmCommentRendererIconContainer {
+  width: var(--face) !important; height: var(--face) !important; margin-inline-end: 12px !important;
+}
+ytm-comment-renderer ytm-profile-icon { width: var(--face) !important; height: var(--face) !important; }
+.YtmCommentRendererHeader, .ytmCommentRendererHeader {
+  justify-content: flex-start !important; align-items: baseline !important; gap: 6px; font-size: 12.5px !important; line-height: 1.5 !important;
+}
+.YtmCommentRendererTitle, .ytmCommentRendererTitle { font-weight: 500 !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.YtmCommentRendererPublishedTime, .ytmCommentRendererPublishedTime { flex-shrink: 0; opacity: .62; }
+.YtmCommentRendererPublishedTime::before, .ytmCommentRendererPublishedTime::before { content: "·"; margin-inline-end: 6px; }
+/* A comment keeps the order of its own language, but stands where the others do. */
+.YtmCommentRendererText, .ytmCommentRendererText {
+  margin: 2px 0 0 !important; font-size: 14.5px !important; line-height: 1.45 !important; unicode-bidi: plaintext; text-align: left;
+}
+[dir="rtl"] .YtmCommentRendererText, [dir="rtl"] .ytmCommentRendererText { text-align: right; }
+.YtmCommentRendererDetails, .ytmCommentRendererDetails { margin-top: 2px !important; font-size: 12.5px !important; }
+.YtmCommentRendererMenu, .ytmCommentRendererMenu { opacity: .62; }
+/* Replies stand under what they answer. */
+ytm-comment-replies-renderer { display: block; padding: 0 !important; padding-inline-start: 46px !important; margin: 0 !important; }
+ytm-comment-replies-renderer ytm-continuation-item-renderer { padding: 0 !important; margin: 0 !important; }
+ytm-comment-replies-renderer ytm-comment-renderer { --face: 24px; }
+ytm-comment-replies-renderer .YtmContinuationItemRendererButton, ytm-comment-replies-renderer .ytmContinuationItemRendererButton {
+  padding: 0 16px 6px !important; margin: 0 !important;
+}
+ytm-comment-replies-renderer ytm-continuation-item-renderer button {
+  min-height: 32px; padding: 0 !important; color: var(--yt-spec-call-to-action, #3b8edb) !important; font-size: 13.5px !important; font-weight: 600 !important;
+}
+
+/* ---- The comments of a Short: the Short goes on above them, smaller, see page.js ---- */
+.page-shorts ytm-engagement-panel[tuber-here] {
+  top: auto !important; bottom: 0 !important; height: 60% !important; max-height: none !important; margin: 0 !important;
+}
+.page-shorts ytm-engagement-panel[tuber-here]
+  :is(ytm-engagement-panel-section-list-renderer, .engagement-panel-section-list-background, .engagement-panel-container) {
+  height: 100% !important; max-height: none !important; background-image: none !important;
+}
+.page-shorts ytm-engagement-panel .engagement-panel-section-list-background { background: none !important; }
+.page-shorts ytm-engagement-panel .engagement-panel-container { border-radius: 18px 18px 0 0 !important; }
+.page-shorts ytm-engagement-panel ytw-scrim { background: none !important; bottom: 0 !important; }
+.page-shorts :is(.touch-controls, ytm-mobile-topbar-renderer, yt-top-bar-view-model) { transition: opacity .15s; }
+html.tuber-sheet :is(.touch-controls, ytm-mobile-topbar-renderer, yt-top-bar-view-model) { opacity: 0 !important; pointer-events: none !important; }
+html.tuber-sheet .page-shorts #player-container-id { overflow: hidden !important; border-radius: 40px; }
+
+/* ---- Comments and the description of a video, in the page itself, see page.js ---- */
+html.tuber-inline, html.tuber-inline body { position: static !important; height: auto !important; overflow: visible !important; }
+html.tuber-inline ytm-watch { display: block !important; visibility: visible !important; }
+html.tuber-inline panel-container {
+  display: block !important; position: static !important; height: auto !important; overflow: visible !important;
+  transform: none !important; contain: none !important; z-index: auto !important;
+}
+ytm-engagement-panel[tuber-here] { animation: tuber-in .22s ease-out; }
+@keyframes tuber-in { from { opacity: 0; } }
+html.tuber-inline ytm-engagement-panel[tuber-here] {
+  position: absolute !important; top: var(--tuber-at) !important; bottom: auto !important; left: 0 !important; right: 0 !important;
+  width: auto !important; height: auto !important; min-height: 120px !important; max-height: none !important;
+  margin: 0 !important; z-index: 1 !important; overflow: clip !important;
+}
+html.tuber-inline ytm-engagement-panel[tuber-here="set"] { overflow: visible !important; }
+html.tuber-inline ytm-engagement-panel[tuber-here] :is(ytm-engagement-panel-section-list-renderer,
+  .engagement-panel-section-list-background, .engagement-panel-container, .engagement-panel-content-wrapper) {
+  position: static !important; height: auto !important; min-height: 0 !important; max-height: none !important;
+  margin: 0 !important; padding: 0 !important; overflow: visible !important; border-radius: 0 !important;
+  -webkit-mask-image: none !important; mask-image: none !important;
+}
+html.tuber-inline ytm-engagement-panel[tuber-here] :is(ytw-scrim, .engagement-panel-drag-line) { display: none !important; }
+html.tuber-inline ytm-engagement-panel[tuber-gone] { opacity: 0 !important; pointer-events: none !important; }
+html:is(.tuber-comments, .tuber-about) ytm-slim-video-metadata-section-renderer { padding-bottom: var(--tuber-room) !important; }
+/* The comments take the place of the box that opened them and of all that follows; there is no end to them. */
+html.tuber-comments ytm-slim-video-metadata-section-renderer ~ *,
+html.tuber-comments .related-chips-slot-wrapper ~ *,
+html.tuber-comments ytm-watch [section-identifier="comments-entry-point"],
+html.tuber-comments ytm-watch [section-identifier="related-items"] { display: none !important; }
+html.tuber-comments ytm-engagement-panel[tuber-here] { min-height: calc(100vh - var(--tuber-player)) !important; }
+/* Their heading stays under the picture while they pass, a little beneath its edge: its height is a rounded one. */
+html.tuber-comments ytm-engagement-panel[tuber-here] .engagement-panel-section-list-header-wrapper {
+  position: sticky !important; top: calc(var(--tuber-player) - 1px) !important; z-index: 2 !important; padding: 0 !important; background: inherit !important;
+}
+html.tuber-inline ytm-engagement-panel[tuber-here] .engagement-panel-section-list-header { position: static !important; background: none !important; }
+html.tuber-inline ytm-engagement-panel[tuber-here] .engagement-panel-section-list-header-title { display: block !important; opacity: 1 !important; visibility: visible !important; }
+html.tuber-inline ytm-engagement-panel[tuber-here] .engagement-panel-section-list-header > :last-child:not(:first-child) { margin-inline-start: auto; }
+/* The description unfolds under an arrow that turns over, and says only what the page does not say already. */
+.slim-video-information-show-more::after {
+  content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 4px 3px; margin-inline-start: 8px; box-sizing: content-box;
+  border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .2s; vertical-align: middle;
+}
+html.tuber-about .slim-video-information-show-more { font-size: 0 !important; }
+html.tuber-about .slim-video-information-show-more > * { display: none !important; }
+html.tuber-about .slim-video-information-show-more::after { transform: translateY(3px) rotate(225deg); }
+html.tuber-about.tuber-arrow ytm-engagement-panel[tuber-here] .engagement-panel-section-list-header-wrapper { display: none !important; }
+html.tuber-about ytm-engagement-panel[tuber-here="set"] .engagement-panel-container { background: none !important; }
+html.tuber-about ytm-engagement-panel[tuber-here] ytm-structured-description-content-renderer { padding-top: 0 !important; }
+html.tuber-about ytm-video-description-header-renderer .reel-player-header-channel-endpoint,
+html.tuber-titled ytm-video-description-header-renderer .header-title { display: none !important; }
+
+/* ---- The title of a video: two lines of it, all with the description, see page.js ---- */
+[tuber-title] { white-space: normal !important; -webkit-mask-image: none !important; mask-image: none !important; unicode-bidi: plaintext; }
+[tuber-title]::before, [tuber-title]::after { display: none !important; }
+[tuber-title=""] { display: inline !important; }
+[tuber-title="all"] {
+  display: -webkit-box !important; -webkit-box-orient: vertical !important; -webkit-line-clamp: 2 !important;
+  height: auto !important; max-height: none !important; overflow: hidden !important; text-align: left;
+}
+[dir="rtl"] [tuber-title="all"] { text-align: right; }
+html.tuber-about [tuber-title="all"] { -webkit-line-clamp: none !important; }
 
 /* ---- The library before signing in: the site paints a pale band and a cut-off block ---- */
 ytm-sign-in-promo-with-background-renderer, ytm-sign-in-promo-with-background-renderer :is(ytm-promo, .sign-in-header) {

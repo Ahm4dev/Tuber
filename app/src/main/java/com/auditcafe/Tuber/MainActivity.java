@@ -107,6 +107,7 @@ public class MainActivity extends Activity {
     private long lastTouch = -10_000;
     private long putOffSince;         // when pages were to be made ready, but fingers were on the screen; 0 for not
     private boolean started;
+    private boolean inFront;          // no other app is above this one
     private boolean gone;
     private boolean roomy;            // enough memory to keep pages ready
     private boolean inShorts;
@@ -283,6 +284,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        inFront = true;
+        seeShorts();
         // A window that is made anew out of sight passes through here too; nothing may be heard of it.
         if (place != null) root.post(() -> {
             if (!started || place == null) return;
@@ -343,7 +346,8 @@ public class MainActivity extends Activity {
         String css = asset("app.css") + "\n" + app.blocker.css();
         if (page == shorts) css += ":root{--tuber-top:" + statusDp() + "px}";
         return "(() => {\nconst ROLE = '" + role + "', BLOCKING = " + (app.blocker.chosen() != Blocker.Kind.NONE)
-                + ", QUALITY = " + shortsQuality() + ", CSS = " + JSONObject.quote(css) + ";\n"
+                + ", QUALITY = " + shortsQuality() + ", SPEED = " + speed() + ", REPEAT = " + repeat()
+                + ", CSS = " + JSONObject.quote(css) + ";\n"
                 + asset("page.js") + "\n})();";
     }
 
@@ -545,7 +549,6 @@ public class MainActivity extends Activity {
                 && (endpoint != null || uri.getQueryParameter("t") == null)   // a link to a certain moment
                 && !watch.stale && watch.failedUrl == null && Links.isSite(Uri.parse(watch.url))
                 && id.equals(Uri.parse(watch.url).getQueryParameter("v"));
-        if (inShorts) pause(shorts);
         if (same) {
             player.open();
             watch.run("window.tuberMedia?.('play')");
@@ -633,7 +636,7 @@ public class MainActivity extends Activity {
         showShorts(false);   // first of all, as this is what the finger waits for
         needLists.run();
         root.postDelayed(renewLists, 300);
-        pause(shorts);
+        seeShorts();
         if (playing == shorts) stopPlaying();
         if (!comeBack && !noScripts && shorts.failedUrl == null
                 && WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) {
@@ -654,8 +657,19 @@ public class MainActivity extends Activity {
         shorts.onResume();
         showShorts(true);
         progress.setVisibility(View.GONE);
-        shorts.run("document.querySelector('video')?.play().catch(() => {})");
+        seeShorts();
+        if (player.state() == PlayerLayout.State.CLOSED) {
+            shorts.run("document.querySelector('video')?.play().catch(() => {})");
+        }
         update();
+    }
+
+    /** Shorts play only while they can be seen. As soon as that is so again, those that were playing go on. */
+    private void seeShorts() {
+        if (shorts == null) return;
+        boolean seen = inFront && inShorts && player.state() != PlayerLayout.State.OPEN;
+        boolean goOn = player.state() == PlayerLayout.State.CLOSED;   // or else a video plays above them
+        shorts.run("window.tuberSeen?.(" + seen + "," + goOn + ")");
     }
 
     private void pause(PageView page) {
@@ -757,6 +771,7 @@ public class MainActivity extends Activity {
             }
             if (message.has("alive")) {
                 page.alive = true;
+                if (page == shorts) seeShorts();   // the app may have been left while they were loading
                 if (page == watch && nextWatch != null) {
                     String address = nextWatch;
                     nextWatch = null;
@@ -783,7 +798,6 @@ public class MainActivity extends Activity {
                 }
                 hideCover();
             }
-            if (page == lists && message.has("face")) showFace(message.getString("face"));
             if (message.has("quality")) app.prefs().edit().putInt("video_quality", message.getInt("quality")).apply();
             if (message.has("share")) share(message.getString("share"));
             JSONArray rgb = message.optJSONArray("color");
@@ -804,17 +818,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String face = "";
-
-    /** The picture of the account that is signed in, in the bar; empty for none. */
-    private void showFace(String address) {
-        face = address;
-        nav.setFace(null);
-        playback.loadPicture(address, picture -> {
-            if (address.equals(face)) nav.setFace(picture);
-        });
-    }
-
     /** Only one page is heard at a time: the one that began last. */
     private void onMedia(PageView page, JSONObject media) {
         if (media.optBoolean("playing") && page != playing) {
@@ -822,13 +825,19 @@ public class MainActivity extends Activity {
             playing = page;
         }
         if (page != playing) return;
-        boolean hidden = page == watch && player.state() == PlayerLayout.State.CLOSED || page == shorts && !inShorts;
+        boolean hidden = page == watch && player.state() == PlayerLayout.State.CLOSED
+                || page == shorts && !(inShorts && started);
         if (hidden) {
             if (media.optBoolean("playing")) pause(page);
             else stopPlaying();
             return;
         }
-        playback.report(media);
+        playback.report(media, page != shorts);
+    }
+
+    /** Whether what plays is to be heard after the app has been left as well. */
+    private boolean goesOn() {
+        return app.backgroundPlay() && playback.isActive() && playback.lasting;
     }
 
     private void stopPlaying() {
@@ -840,7 +849,7 @@ public class MainActivity extends Activity {
     /** Called with every change of what is playing. */
     private void showPlaying() {
         for (PageView page : pages()) {
-            page.keepAlive = page == playing && playback.playing && app.backgroundPlay();
+            page.keepAlive = page == playing && playback.playing && goesOn();
         }
         keepScreenOn();
         if (fullscreen != null && playback.videoWidth > 0) turn();   // the next one may have another shape
@@ -878,6 +887,7 @@ public class MainActivity extends Activity {
                 needLists.run();
                 root.postDelayed(renewLists, 300);   // not while it moves
             }
+            seeShorts();
             if (state == PlayerLayout.State.CLOSED) {
                 pause(watch);
                 if (playing == watch) stopPlaying();
@@ -1255,6 +1265,11 @@ public class MainActivity extends Activity {
                 .action(R.drawable.row_shield, R.string.adblock, getString(app.blocker.chosen().title), this::chooseBlocker)
                 .action(R.drawable.row_quality, R.string.video_quality, qualityName(videoQuality()), this::chooseVideoQuality)
                 .action(R.drawable.nav_shorts, R.string.shorts_quality, qualityName(shortsQuality()), this::chooseShortsQuality)
+                .action(R.drawable.row_speed, R.string.speed, speedName(speed()), this::chooseSpeed)
+                .toggle(R.drawable.row_repeat, R.string.repeat, true, repeat(), () -> {
+                    app.prefs().edit().putBoolean("repeat", !repeat()).apply();
+                    tellWatch("window.tuberRepeat?.(" + repeat() + ")");
+                })
                 .toggle(R.drawable.row_background, R.string.background_play, true, app.backgroundPlay(), () -> {
                     app.prefs().edit().putBoolean("background_play", !app.backgroundPlay()).apply();
                     showPlaying();
@@ -1303,6 +1318,39 @@ public class MainActivity extends Activity {
         Sheet sheet = new Sheet(this, palette).heading(title);
         for (int lines : QUALITIES) sheet.choice(qualityName(lines), lines == now, () -> chosen.accept(lines));
         sheet.show();
+    }
+
+    private static final float[] SPEEDS = {.5f, .75f, 1, 1.25f, 1.5f, 1.75f, 2};
+
+    /** How fast videos start. What is then chosen in the player counts for that video alone. */
+    private float speed() {
+        return app.prefs().getFloat("speed", 1);
+    }
+
+    private String speedName(float speed) {
+        return speed == 1 ? getString(R.string.speed_normal)
+                : new java.text.DecimalFormat("0.##×", new java.text.DecimalFormatSymbols(java.util.Locale.US)).format(speed);
+    }
+
+    private void chooseSpeed() {
+        Sheet sheet = new Sheet(this, palette).heading(R.string.speed);
+        for (float speed : SPEEDS) {
+            sheet.choice(speedName(speed), speed == speed(), () -> {
+                app.prefs().edit().putFloat("speed", speed).apply();
+                tellWatch("window.tuberSpeed?.(" + speed + ")");
+            });
+        }
+        sheet.show();
+    }
+
+    private boolean repeat() {
+        return app.prefs().getBoolean("repeat", false);
+    }
+
+    private void tellWatch(String script) {
+        if (watch == null) return;
+        watch.run(script);
+        addScripts(watch);   // for when it is loaded again
     }
 
     private void updateWebView(String name) {
@@ -1392,6 +1440,11 @@ public class MainActivity extends Activity {
                 setBrightness(Math.max(.01f, level));
             }
         }
+
+        @Override
+        public void onFill(boolean fill) {
+            if (watch != null) watch.run("window.tuberFill?.(" + fill + ")");
+        }
     };
 
     private void setBrightness(float value) {
@@ -1458,7 +1511,7 @@ public class MainActivity extends Activity {
 
     /** Whether leaving the app now turns the video into a floating window. */
     private boolean canFloat() {
-        return fullscreen != null && playback.playing && app.backgroundPlay()
+        return fullscreen != null && playback.playing && goesOn()
                 && getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
     }
 
@@ -1552,10 +1605,21 @@ public class MainActivity extends Activity {
         root.requestApplyInsets();
     }
 
+    /** Comes at once when the app is left, and onStop only when the next one is there. */
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (isInMultiWindowMode()) return;   // still to be seen, beside the other one
+        inFront = false;
+        seeShorts();
+    }
+
     @Override
     protected void onStop() {
         super.onStop();
         started = false;
+        inFront = false;
+        seeShorts();
         playback.hidden = true;
         getSystemService(ConnectivityManager.class).unregisterNetworkCallback(network);
         network = null;
@@ -1565,8 +1629,9 @@ public class MainActivity extends Activity {
                     .putLong("last_url_time", System.currentTimeMillis()).apply();
         }
         new Thread(() -> CookieManager.getInstance().flush(), "cookies").start();   // it waits for the disk
-        boolean goOn = app.backgroundPlay() && playback.isActive();
-        if (!goOn) playback.command("pause", 0);
+        boolean goOn = goesOn();
+        if (playing != null && playing == shorts) stopPlaying();   // they are paused already
+        else if (!goOn) playback.command("pause", 0);
         for (PageView page : pages()) if (!goOn || page != playing) page.onPause();
     }
 

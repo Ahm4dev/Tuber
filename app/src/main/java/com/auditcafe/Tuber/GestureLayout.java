@@ -15,7 +15,8 @@ import android.widget.FrameLayout;
 
 /**
  * Adds two gestures to the page: pulling down from its top refreshes it, and in full screen a
- * vertical drag near an edge sets the brightness (left) or the volume (right).
+ * vertical drag near an edge sets the brightness (left) or the volume (right), and two fingers
+ * drawn apart let the video fill the screen, or back.
  */
 public class GestureLayout extends FrameLayout {
     interface Listener {
@@ -28,9 +29,11 @@ public class GestureLayout extends FrameLayout {
         float level(boolean volume);
 
         void setLevel(boolean volume, float level);
+
+        void onFill(boolean fill);
     }
 
-    private enum Drag { NONE, PULL, VOLUME, BRIGHTNESS }
+    private enum Drag { NONE, PULL, VOLUME, BRIGHTNESS, SPREAD }
 
     private final float dp = getResources().getDisplayMetrics().density;
     private final int slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
@@ -43,6 +46,7 @@ public class GestureLayout extends FrameLayout {
     private float downX;
     private float downY;
     private float startLevel;
+    private float startSpread;
     private float level;
     private boolean showLevel;
     private Drawable levelIcon;
@@ -99,6 +103,12 @@ public class GestureLayout extends FrameLayout {
                 downX = event.getX();
                 downY = event.getY();
             }
+            case MotionEvent.ACTION_POINTER_DOWN -> {
+                if (!listener.isFullscreen() || event.getPointerCount() != 2) return false;
+                drag = Drag.SPREAD;
+                startSpread = spread(event);
+                return true;
+            }
             case MotionEvent.ACTION_MOVE -> {
                 if (event.getPointerCount() > 1) return false;
                 float dx = event.getX() - downX;
@@ -122,6 +132,10 @@ public class GestureLayout extends FrameLayout {
         return false;
     }
 
+    private static float spread(MotionEvent event) {
+        return (float) Math.hypot(event.getX(0) - event.getX(1), event.getY(0) - event.getY(1));
+    }
+
     private void begin(boolean volume, MotionEvent event) {
         drag = volume ? Drag.VOLUME : Drag.BRIGHTNESS;
         downY = event.getY();
@@ -138,6 +152,13 @@ public class GestureLayout extends FrameLayout {
         if (drag == Drag.NONE) return super.onTouchEvent(event);
         int action = event.getActionMasked();
         boolean end = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL;
+        if (action == MotionEvent.ACTION_POINTER_DOWN && event.getPointerCount() == 2
+                && (drag == Drag.VOLUME || drag == Drag.BRIGHTNESS)) {   // the other finger was only a little late
+            listener.setLevel(drag == Drag.VOLUME, startLevel);
+            post(hideLevel);
+            drag = Drag.SPREAD;
+            startSpread = spread(event);
+        }
         if (drag == Drag.PULL) {
             float before = pull;
             float distance = Math.max(0, event.getY() - downY) / (110 * dp);
@@ -153,6 +174,12 @@ public class GestureLayout extends FrameLayout {
                 } else {
                     settle();
                 }
+            }
+        } else if (drag == Drag.SPREAD) {
+            float change = event.getPointerCount() < 2 ? 0 : spread(event) - startSpread;
+            if (Math.abs(change) > 40 * dp) {
+                listener.onFill(change > 0);
+                startSpread += change;   // the other way takes as much again
             }
         } else {
             level = Math.max(0, Math.min(1, startLevel + (downY - event.getY()) / (getHeight() * .7f)));

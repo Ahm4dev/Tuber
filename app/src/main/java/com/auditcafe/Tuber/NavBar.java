@@ -2,16 +2,8 @@ package com.auditcafe.Tuber;
 
 import android.content.Context;
 import android.content.res.ColorStateList;
-import android.graphics.Bitmap;
-import android.graphics.BitmapShader;
 import android.graphics.Canvas;
-import android.graphics.ColorFilter;
-import android.graphics.Matrix;
 import android.graphics.Paint;
-import android.graphics.PixelFormat;
-import android.graphics.Rect;
-import android.graphics.Shader;
-import android.graphics.drawable.Drawable;
 import android.util.AttributeSet;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
@@ -102,48 +94,6 @@ public class NavBar extends LinearLayout {
         colour();
     }
 
-    private Bitmap face;
-
-    /** The picture of the account, or null for none. */
-    void setFace(Bitmap picture) {
-        face = picture;
-        colour();
-    }
-
-    /** A round picture, with a ring if there is a colour for it. */
-    private final class Face extends Drawable {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Bitmap picture;
-        private final boolean ringed;
-
-        Face(Bitmap picture, int colour) {
-            this.picture = picture;
-            ring.setStyle(Paint.Style.STROKE);
-            ring.setStrokeWidth(2 * dp);
-            ring.setColor(colour);
-            ringed = colour != 0;
-        }
-
-        @Override
-        public void draw(Canvas canvas) {
-            Rect box = getBounds();
-            float half = box.width() / 2f;
-            BitmapShader shader = new BitmapShader(picture, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
-            Matrix fit = new Matrix();
-            fit.setScale(box.width() / (float) picture.getWidth(), box.height() / (float) picture.getHeight());
-            fit.postTranslate(box.left, box.top);
-            shader.setLocalMatrix(fit);
-            paint.setShader(shader);
-            canvas.drawCircle(box.exactCenterX(), box.exactCenterY(), ringed ? half - 3 * dp : half, paint);
-            if (ringed) canvas.drawCircle(box.exactCenterX(), box.exactCenterY(), half - dp, ring);
-        }
-
-        @Override public void setAlpha(int alpha) { }
-        @Override public void setColorFilter(ColorFilter filter) { }
-        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
-    }
-
     void setPalette(Palette palette) {
         this.palette = palette;
         setBackgroundColor(palette.background);
@@ -155,13 +105,8 @@ public class NavBar extends LinearLayout {
             LinearLayout item = (LinearLayout) getChildAt(i);
             int colour = bare ? 0xFFFFFFFF : palette.ink;
             ImageView icon = (ImageView) item.getChildAt(0);
-            if (i == YOU && face != null) {
-                icon.setImageTintList(null);
-                icon.setImageDrawable(new Face(face, i == selected ? colour : 0));
-            } else {
-                icon.setImageResource(i == selected ? CHOSEN[i] : ICONS[i]);
-                icon.setImageTintList(ColorStateList.valueOf(colour));
-            }
+            icon.setImageResource(i == selected ? CHOSEN[i] : ICONS[i]);
+            icon.setImageTintList(ColorStateList.valueOf(colour));
             TextView label = (TextView) item.getChildAt(1);
             label.setTextColor(colour);
             label.setTypeface(i == selected ? BOLD : android.graphics.Typeface.DEFAULT);
