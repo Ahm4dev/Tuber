@@ -1,0 +1,42 @@
+package com.auditcafe.Tuber;
+
+import android.app.Application;
+import android.content.SharedPreferences;
+
+import java.io.File;
+
+public class App extends Application {
+    Blocker blocker;
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        blocker = new Blocker(this);
+        UpdateJob.schedule(this);
+        new Thread(this::removeOld, "clean-up").start();
+    }
+
+    SharedPreferences prefs() {
+        return getSharedPreferences("settings", MODE_PRIVATE);
+    }
+
+    boolean backgroundPlay() {
+        return prefs().getBoolean("background_play", true);
+    }
+
+    private void removeOld() {
+        delete(new File(getFilesDir(), "blocker/one_hosts"));   // a blocker of 1.4.1
+        // Up to 1.4 the app carried Firefox's engine, whose files can take hundreds of megabytes.
+        File profile = new File(getFilesDir(), "mozilla");
+        if (!profile.exists()) return;
+        delete(profile);
+        delete(getCacheDir());
+        prefs().edit().remove("last_page").remove("last_page_time").apply();
+    }
+
+    static void delete(File file) {
+        File[] children = file.listFiles();
+        if (children != null) for (File child : children) delete(child);
+        file.delete();
+    }
+}

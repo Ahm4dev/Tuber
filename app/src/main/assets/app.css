@@ -1,0 +1,141 @@
+/* Takes away what makes a page feel like a page: tap flashes, text selection. */
+* { -webkit-tap-highlight-color: transparent !important; }
+body { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+input, textarea, [contenteditable], ytm-comment-renderer, ytm-comment-view-model,
+ytm-expandable-video-description-body-renderer { user-select: text; -webkit-user-select: text; }
+
+/* The app has its own navigation bar. This one stays in the page, out of sight, to do the routing. */
+ytm-pivot-bar-renderer {
+  position: fixed !important; bottom: 0 !important; opacity: 0 !important;
+  pointer-events: none !important; transform: translateY(200%) !important;
+}
+ytm-app { padding-bottom: 0 !important; }
+
+/* Immediate feedback under the finger. */
+ytm-rich-item-renderer:active, ytm-video-with-context-renderer:active,
+ytm-compact-video-renderer:active, yt-lockup-view-model:active {
+  opacity: .72; transition: opacity .08s;
+}
+
+/* ---- Text: the phone's own typeface, as in any app ---- */
+body, button, input, h1, h2, h3, h4 { font-family: system-ui, sans-serif !important; }
+
+/* ---- Links and dialogs that only lead to another app. page.js closes the dialog itself. ---- */
+a[href^="intent:"], a[href^="vnd.youtube:"] { display: none !important; }
+yt-list-item-view-model:has(a[href^="intent:"]) { display: none !important; }
+.dialog-container:has(.enforcementMessageViewModelDismissButton):has(a[href^="intent:"]) {
+  visibility: hidden !important;
+}
+
+/* ---- Large cards: home, subscriptions, search ---- */
+ytm-rich-item-renderer:has(> ytm-video-with-context-renderer) { padding-inline: 0 !important; margin-inline: 0 !important; }
+ytm-video-with-context-renderer ytm-media-item { display: block; padding: 0 12px 4px !important; }
+:is(ytm-video-with-context-renderer, ytm-compact-radio-renderer, ytm-compact-playlist-renderer)
+  :is(.media-item-thumbnail-container, ytm-thumbnail-cover) { border-radius: 16px !important; overflow: hidden !important; }
+:is(ytm-video-with-context-renderer, ytm-compact-radio-renderer, ytm-compact-playlist-renderer) .media-item-details { margin-top: 2px !important; }
+:is(ytm-video-with-context-renderer, ytm-compact-radio-renderer, ytm-compact-playlist-renderer) .media-channel { padding-inline-start: 0 !important; }
+:is(ytm-video-with-context-renderer, ytm-compact-radio-renderer, ytm-compact-playlist-renderer) .media-item-headline {
+  font-size: 15.5px !important; font-weight: 600 !important; line-height: 1.42 !important;
+  max-height: 2.84em !important;
+}
+:is(ytm-video-with-context-renderer, ytm-compact-radio-renderer, ytm-compact-playlist-renderer) ytm-badge-and-byline-renderer {
+  font-size: 12.5px !important; line-height: 1.5 !important; margin-top: 3px !important;
+}
+
+/* ---- Small cards and shelves ---- */
+ytm-compact-thumbnail, ytm-video-card-renderer ytm-thumbnail-cover, ytm-video-card-renderer .video-card-image,
+ytm-shorts-lockup-view-model .shortsLockupViewModelHostThumbnailContainer,
+ytm-shorts-lockup-view-model yt-thumbnail-view-model,
+yt-lockup-view-model yt-thumbnail-view-model { border-radius: 14px !important; overflow: hidden !important; }
+ytm-item-section-renderer, ytm-shelf-renderer, ytm-rich-section-renderer { border-color: transparent !important; }
+
+.YtmCompactMediaItemHeadline {
+  font-weight: 600 !important; line-height: 1.38 !important;
+  -webkit-line-clamp: 2 !important; max-height: 2.76em !important;
+}
+
+/* ---- Length of the video ---- */
+.ytBadgeShapeThumbnailBadge { border-radius: 8px !important; }
+
+/* ---- Shorts: one dark, uninterrupted stage ---- */
+html:has(body.page-shorts), body.page-shorts { background: #000 !important; }
+/* No shade over the lower part of the video; the site's own one stays at the top only. */
+.page-shorts .touch-controls {
+  background-image: linear-gradient(rgba(0, 0, 0, .42), transparent calc(var(--tuber-top, 0px) + 84px)) !important;
+}
+/* The video goes on behind the status bar (the app sets how high that is), the buttons stay below it. */
+.page-shorts ytm-mobile-topbar-renderer, .page-shorts yt-top-bar-view-model, .page-shorts .reel-player-overlay-top-bar {
+  transform: translateY(var(--tuber-top, 0px));
+}
+.page-shorts ytm-home-logo, .page-shorts .logo-in-player-endpoint { visibility: hidden !important; }
+.page-shorts .ytTopBarViewModelTrailingButtons > :last-child c3-icon, .page-shorts .reel-player-overlay-top-bar c3-icon { transform: rotate(90deg); }
+.page-shorts .ytReelPlayerOverlayViewModelMetadataContainer { position: relative; }
+.page-shorts yt-reel-metapanel-view-model { text-shadow: 0 0 2px rgba(0, 0, 0, .8), 0 1px 5px rgba(0, 0, 0, .65); }
+.page-shorts .ytReelChannelBarViewModelChannelName { font-size: 15.5px !important; font-weight: 500 !important; }
+.page-shorts .ytReelChannelBarViewModelReelSubscribeButton button {
+  background: #fff !important; color: #111 !important; height: 32px !important;
+  padding: 0 14px !important; font-size: 13.5px !important; font-weight: 500 !important;
+}
+.page-shorts .ytShortsVideoTitleViewModelShortsVideoTitle { font-size: 14.5px !important; line-height: 1.45 !important; }
+.page-shorts reel-action-bar-view-model { filter: drop-shadow(0 1px 3px rgba(0, 0, 0, .5)); }
+.page-shorts reel-action-bar-view-model c3-icon { transform: scale(1.06); }
+.page-shorts reel-action-bar-view-model .ytSpecButtonShapeWithLabelLabel, .tuber-save span {
+  font-size: 13px !important; font-weight: 400 !important;
+}
+.page-shorts .ytwPivotButtonViewModelHostImage {
+  width: 34px !important; height: 34px !important; margin: 3px; box-sizing: border-box;
+  border: 2px solid #fff !important; border-radius: 9px !important;
+}
+/* "Save" stands between the comments and "Share"; it is put at the end so as not to disturb the site. */
+.tuber-save { order: 1; height: 60px; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #fff; }
+.tuber-save svg { width: 25px; height: 25px; fill: currentColor; margin: 4px 0 3px; }
+.page-shorts reel-action-bar-view-model > button-view-model:nth-last-of-type(1) { order: 2; }
+.page-shorts reel-action-bar-view-model > pivot-button-view-model { order: 3; }
+html.tuber-saving bottom-sheet-container, html.tuber-sharing bottom-sheet-container { opacity: 0 !important; }
+.page-shorts .ytProgressBarLineProgressBarPlayed, .page-shorts .ytProgressBarPlayheadProgressBarPlayheadDot {
+  background: #ff3b4a !important;
+}
+
+/* ---- The silent preview lies exactly on its picture ---- */
+/* (placed by its left side, which right-to-left pages ignore while there is a right side) */
+ytm-video-preview { right: auto !important; border-radius: 16px !important; overflow: hidden !important; }
+
+/* ---- The page for watching: the picture is at the very top, as the app draws the rest ---- */
+html.tuber-watch :is(ytm-mobile-topbar-renderer, .mobile-topbar-header-background) { display: none !important; }
+html.tuber-watch #player-container-id { top: 0 !important; }
+html.tuber-watch ytm-app { padding-top: 0 !important; }
+/* The site lets this row of subjects float over the videos, at a place meant for its own top bar. */
+html.tuber-watch ytm-related-chip-cloud-renderer { display: none !important; }
+html.tuber-watch .related-chips-slot-wrapper { transform: none !important; }
+/* Room for the small player over the end of a list. */
+html.tuber-mini ytm-app { padding-bottom: 80px !important; }
+
+/* ---- Cards out of sight are not drawn, which halves the work of scrolling a long list ---- */
+ytm-video-with-context-renderer, ytm-rich-item-renderer { contain-intrinsic-size: auto 340px; }
+html:not(.tuber-still) :is(ytm-video-with-context-renderer, ytm-rich-item-renderer) { content-visibility: auto; }
+
+/* ---- One time bar under every Short; the site leaves it out of those under half a minute ---- */
+.page-shorts yt-progress-bar { display: none !important; }
+#tuber-time { position: fixed; left: 0; right: 0; bottom: 0; height: 20px; z-index: 3; direction: ltr; touch-action: pan-y; }
+#tuber-time::before, #tuber-time > i { content: ""; position: absolute; left: 0; bottom: 0; width: 100%; height: 3px; }
+#tuber-time::before { background: rgba(255, 255, 255, .28); }
+#tuber-time > i { background: #ff3b4a; transform-origin: 0 50%; transform: scaleX(0); }
+#tuber-time.held::before, #tuber-time.held > i { height: 7px; }
+
+/* ---- The library before signing in: the site paints a pale band and a cut-off block ---- */
+ytm-sign-in-promo-with-background-renderer, ytm-sign-in-promo-with-background-renderer :is(ytm-promo, .sign-in-header) {
+  background: transparent !important;
+}
+
+/* ---- Subscriptions without an account, see page.js ---- */
+.tuber-invite {
+  position: fixed; top: 42%; left: 32px; right: 32px; transform: translateY(-50%);
+  text-align: center; color: #0f0f0f;
+}
+.tuber-invite.dark { color: #f1f1f1; }
+.tuber-invite h2 { font-size: 20px; font-weight: 600; line-height: 1.4; margin: 0 0 8px; }
+.tuber-invite p { font-size: 14px; line-height: 1.5; margin: 0 0 20px; opacity: .7; }
+.tuber-invite a {
+  display: inline-block; padding: 10px 20px; border-radius: 20px; font-size: 14px; font-weight: 600;
+  color: #fff; background: #e5283a; text-decoration: none;
+}

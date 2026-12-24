@@ -1,0 +1,165 @@
+package com.auditcafe.Tuber;
+
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.util.Log;
+
+import org.json.JSONObject;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.Objects;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
+
+/** What the page is playing now, as assets/page.js reports it. Main thread only. */
+class Playback {
+    /** A page drops its video between two videos; wait this long before giving up. */
+    private static final long IDLE_MS = 30_000;
+    /**
+     * And this long while the app is out of sight, where the connection may be gone for a while and
+     * Android does not let the service start again.
+     */
+    private static final long IDLE_HIDDEN_MS = 5 * 60_000;
+
+    private static Playback instance;
+
+    private final Context context;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final ExecutorService loader = Executors.newSingleThreadExecutor();
+    private final Runnable giveUp = this::end;
+    private boolean active;
+    private String artworkUrl;
+
+    /** The app is out of sight. */
+    boolean hidden;
+    boolean playing;
+    String title;
+    String artist;
+    Bitmap artwork;
+    boolean canNext;
+    boolean canPrevious;
+    double duration;
+    double rate = 1;
+    long positionMs;
+    long positionTime = SystemClock.elapsedRealtime();
+    int videoWidth;
+    int videoHeight;
+
+    /** The running service, which wants to hear about changes. */
+    Runnable listener;
+    /** The window, which shows the small player. */
+    Runnable window;
+    /** Runs a script in the page, while there is one. */
+    Consumer<String> page;
+
+    private Playback(Context context) {
+        this.context = context;
+    }
+
+    static Playback get(Context context) {
+        if (instance == null) instance = new Playback(context.getApplicationContext());
+        return instance;
+    }
+
+    boolean isActive() {
+        return active;
+    }
+
+    /** @param action play, pause, next, previous or seek */
+    void command(String action, double seconds) {
+        if (page != null) page.accept("window.tuberMedia?.('" + action + "'," + seconds + ")");
+    }
+
+    void end() {
+        handler.removeCallbacks(giveUp);
+        active = playing = canNext = canPrevious = false;
+        title = artist = artworkUrl = null;
+        artwork = null;
+        duration = 0;
+        positionMs = 0;
+        videoWidth = videoHeight = 0;
+        changed();
+    }
+
+    void report(JSONObject state) {
+        handler.removeCallbacks(giveUp);
+        if (!state.optBoolean("active")) {
+            if (!active) return;
+            playing = false;
+            handler.postDelayed(giveUp, hidden ? IDLE_HIDDEN_MS : IDLE_MS);
+            changed();
+            return;
+        }
+        active = true;
+        playing = state.optBoolean("playing");
+        title = state.optString("title");
+        artist = state.optString("artist");
+        canNext = state.optBoolean("next");
+        canPrevious = state.optBoolean("previous");
+        duration = state.optDouble("duration", 0);
+        rate = state.optDouble("rate", 1);
+        positionMs = (long) (state.optDouble("position", 0) * 1000);
+        positionTime = SystemClock.elapsedRealtime();
+        videoWidth = state.optInt("width");
+        videoHeight = state.optInt("height");
+        loadArtwork(state.optString("artwork"));
+        changed();
+        if (playing && listener == null) {
+            try {
+                context.startForegroundService(new Intent(context, PlaybackService.class));
+            } catch (IllegalStateException e) {
+                // Android 12+ refuses this when playback begins while the app is not visible.
+                Log.w("Tuber", "Playback service not started", e);
+            }
+        }
+    }
+
+    private void changed() {
+        if (listener != null) listener.run();
+        if (window != null) window.run();
+    }
+
+    /** Where playback is now, in milliseconds. */
+    long position() {
+        return playing ? positionMs + (long) ((SystemClock.elapsedRealtime() - positionTime) * rate) : positionMs;
+    }
+
+    private void loadArtwork(String address) {
+        if (Objects.equals(address, artworkUrl)) return;
+        artworkUrl = address;
+        artwork = null;
+        loadPicture(address, bitmap -> {
+            if (!address.equals(artworkUrl)) return;
+            artwork = bitmap;
+            changed();
+        });
+    }
+
+    void loadPicture(String address, Consumer<Bitmap> done) {
+        if (!address.startsWith("https://")) return;
+        loader.execute(() -> {
+            try {
+                HttpURLConnection connection = (HttpURLConnection) new URL(address).openConnection();
+                connection.setConnectTimeout(10_000);
+                connection.setReadTimeout(10_000);
+                try (InputStream in = connection.getInputStream()) {
+                    Bitmap bitmap = BitmapFactory.decodeStream(in);
+                    if (bitmap != null) handler.post(() -> done.accept(bitmap));
+                } finally {
+                    connection.disconnect();
+                }
+            } catch (IOException e) {
+                Log.w("Tuber", "No picture", e);
+            }
+        });
+    }
+}
