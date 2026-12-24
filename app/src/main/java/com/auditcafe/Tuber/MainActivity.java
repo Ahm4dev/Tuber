@@ -104,6 +104,7 @@ public class MainActivity extends Activity {
     private int statusHeight;
     private long startedAt;
     private boolean shortsBehind;     // a list was opened from Shorts, which "back" returns to
+    private int shortsDepth;          // where the lists were in their history at that time
     private boolean signingIn;
     private int listTab = NavBar.HOME;
     private boolean noScripts;        // an old WebView: scripts are added once a page has begun
@@ -148,9 +149,6 @@ public class MainActivity extends Activity {
         useFastestScreenMode();
 
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
-        // On its way down the small player must not show below its place.
-        player.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) ->
-                view.setClipBounds(new android.graphics.Rect(0, 0, r - l, b - t)));
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             if (Build.VERSION.SDK_INT < 30) return insets;
             // Until the screen is touched here, a keyboard can only be what is left of the last app's.
@@ -196,7 +194,7 @@ public class MainActivity extends Activity {
         mark.animate().scaleX(1.08f).scaleY(1.08f).setDuration(1600).start();
         root.postDelayed(this::hideCover, 25_000);
         lists.loadUrl(lastPage());
-        openFrom(getIntent());
+        if (state == null) openFrom(getIntent());   // otherwise it was already followed, before the window was made anew
     }
 
     private boolean night() {
@@ -281,6 +279,11 @@ public class MainActivity extends Activity {
     /** The page the user is looking at. */
     private PageView front() {
         if (player.state() == PlayerLayout.State.OPEN) return watch;
+        return inShorts ? shorts : lists;
+    }
+
+    /** The page that lies under the player, whether that is open or not. */
+    private PageView under() {
         return inShorts ? shorts : lists;
     }
 
@@ -381,6 +384,7 @@ public class MainActivity extends Activity {
             case SHORTS -> openShorts(uri.toString());
             case LIST -> {
                 boolean fromShorts = inShorts && player.state() != PlayerLayout.State.OPEN;
+                if (fromShorts) shortsDepth = depth();
                 if (player.state() == PlayerLayout.State.OPEN) player.minimise();
                 if (inShorts) leaveShorts(fromShorts);
                 navigate(lists, uri.toString(), endpoint);
@@ -406,7 +410,9 @@ public class MainActivity extends Activity {
         needWatch();
         watch.onResume();
         boolean same = id != null && id.equals(watching) && uri.getQueryParameter("list") == null
-                && !watch.stale && watch.failedUrl == null && id.equals(Uri.parse(watch.url).getQueryParameter("v"));
+                && (endpoint != null || uri.getQueryParameter("t") == null)   // a link to a certain moment
+                && !watch.stale && watch.failedUrl == null && Links.isSite(Uri.parse(watch.url))
+                && id.equals(Uri.parse(watch.url).getQueryParameter("v"));
         if (inShorts) pause(shorts);
         if (same) {
             player.open();
@@ -455,6 +461,7 @@ public class MainActivity extends Activity {
         showShorts(true);
         if (ready) {
             shorts.waiting = false;
+            progress.setVisibility(View.GONE);   // that of the lists, should they be loading
             shorts.run("window.tuberWake?.()");
         } else {
             pause(shorts);
@@ -482,6 +489,7 @@ public class MainActivity extends Activity {
         shortsBehind = comeBack;
         showShorts(false);   // first of all, as this is what the finger waits for
         pause(shorts);
+        if (playing == shorts) stopPlaying();
         if (!comeBack && !noScripts && shorts.failedUrl == null
                 && WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) {
             shorts.waiting = true;
@@ -500,12 +508,18 @@ public class MainActivity extends Activity {
         inShorts = true;
         shorts.onResume();
         showShorts(true);
+        progress.setVisibility(View.GONE);
         shorts.run("document.querySelector('video')?.play().catch(() => {})");
         update();
     }
 
     private void pause(PageView page) {
         if (page != null) page.run("window.tuberMedia?.('pause')");
+    }
+
+    /** How far the lists have gone in their history. */
+    private int depth() {
+        return lists.copyBackForwardList().getCurrentIndex();
     }
 
     private void goBack() {
@@ -520,9 +534,11 @@ public class MainActivity extends Activity {
             shorts.evaluateJavascript("window.tuberBack ? tuberBack() : false", result -> {
                 if (!"true".equals(result) && inShorts) leaveShorts(false);
             });
+        } else if (shortsBehind && depth() <= shortsDepth) {
+            returnToShorts();   // the lists did not move, or came back by themselves
         } else if (lists.canGoBackOrForward(-1)) {
             // goBack() would leave out pages that were never touched, such as one opened with the bar below.
-            boolean toShorts = shortsBehind;
+            boolean toShorts = shortsBehind && depth() - 1 <= shortsDepth;   // not from further on
             lists.failedUrl = null;
             lists.goBackOrForward(-1);
             if (toShorts) returnToShorts();
@@ -542,6 +558,7 @@ public class MainActivity extends Activity {
         error.setVisibility(View.GONE);
         String failed = page.failedUrl;
         page.failedUrl = null;
+        page.stale = false;
         if (failed != null) page.loadUrl(failed);
         else page.reload();
     }
@@ -645,7 +662,7 @@ public class MainActivity extends Activity {
         boolean hidden = page == watch && player.state() == PlayerLayout.State.CLOSED || page == shorts && !inShorts;
         if (hidden) {
             if (media.optBoolean("playing")) pause(page);
-            else if (page == watch || !shortsBehind) stopPlaying();
+            else stopPlaying();
             return;
         }
         playback.report(media);
@@ -763,7 +780,7 @@ public class MainActivity extends Activity {
                 }
             }
             if (page.failedUrl == null) error.setVisibility(View.GONE);
-            if (page == front() && cover.getVisibility() != View.VISIBLE) progress.setVisibility(View.VISIBLE);
+            if (page == under() && cover.getVisibility() != View.VISIBLE) progress.setVisibility(View.VISIBLE);
             update();
         }
 
@@ -772,8 +789,8 @@ public class MainActivity extends Activity {
             page.at(address);   // also when the page moves by itself
             Uri uri = Uri.parse(address);
             if (page == watch) {
-                String id = uri.getQueryParameter("v");
-                if (Links.kind(uri) == Links.Kind.WATCH && id != null) watching = id;
+                String id = Links.isSite(uri) && Links.kind(uri) == Links.Kind.WATCH ? uri.getQueryParameter("v") : null;
+                if (id != null) watching = id;
             } else if (page == lists && Links.isSite(uri) && Links.kind(uri) == Links.Kind.WATCH) {
                 // It got here by a way of its own; the list stays where it was.
                 pause(lists);
@@ -790,7 +807,7 @@ public class MainActivity extends Activity {
 
         @Override
         public void onPageFinished(WebView view, String address) {
-            if (page == front()) progress.setVisibility(View.GONE);
+            if (page == under()) progress.setVisibility(View.GONE);
             arrived(address);
             if (page != lists) return;
             lists.run("window.tuberMini?.(" + (player.state() == PlayerLayout.State.SMALL) + ")");
@@ -850,7 +867,7 @@ public class MainActivity extends Activity {
     private final WebChromeClient chrome = new WebChromeClient() {
         @Override
         public void onProgressChanged(WebView view, int percent) {
-            if (view == front()) progress.setProgress(percent);
+            if (view == under()) progress.setProgress(percent);
         }
 
         @Override

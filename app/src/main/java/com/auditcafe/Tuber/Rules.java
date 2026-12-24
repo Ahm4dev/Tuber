@@ -449,6 +449,7 @@ final class Rules {
         if (text.isEmpty()) return true;
         int only = 0;
         int except = 0;
+        boolean important = false;   // added at the end, as options come in any order
         for (String option : text.split("(?<!\\\\),")) {
             boolean not = option.startsWith("~");
             String name = not ? option.substring(1) : option;
@@ -478,7 +479,7 @@ final class Rules {
                 case "third-party", "3p" -> rule.flags |= not ? FIRST : THIRD;
                 case "first-party", "1p" -> rule.flags |= not ? THIRD : FIRST;
                 case "match-case" -> rule.flags |= CASE;
-                case "important" -> rule.rank += IMPORTANT;
+                case "important" -> important = true;
                 case "all" -> only |= ALL;
                 case "domain", "from" -> {
                     if (!forSite(value.split("\\|"))) return false;
@@ -497,6 +498,7 @@ final class Rules {
                 default -> { return false; }   // document, popup, csp, replace, badfilter and so on
             }
         }
+        if (important) rule.rank += IMPORTANT;
         if (only != 0) rule.types = only;
         rule.types &= ~except;
         return rule.types != 0;

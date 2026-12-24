@@ -40,6 +40,7 @@ public class PlayerLayout extends FrameLayout {
     private final int slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
     private final int fling = ViewConfiguration.get(getContext()).getScaledMinimumFlingVelocity() * 6;
     private final Rect window = new Rect();    // what is left of this view
+    private final Rect visible = new Rect();   // and of that, what is above the lower edge
     private final Rect cut = new Rect();       // what is left of the page
     private final Paint line = new Paint();
     private View content;      // the page and its veil
@@ -170,8 +171,11 @@ public class PlayerLayout extends FrameLayout {
         content.setClipBounds(shrink == 0 ? null : cut);
 
         window.set(0, Math.round(y), width, Math.round(height + (top + barHeight - height) * shrink));
-        setClipBounds(window);
-        setTranslationY(away * (height - y));
+        float down = away * (height - y);
+        // On its way down the small player must not show below its place.
+        visible.set(0, window.top, width, Math.max(window.top, Math.min(window.bottom, Math.round(height - down))));
+        setClipBounds(visible);
+        setTranslationY(down);
         setTranslationX(side);
         setAlpha(1 - Math.min(.7f, Math.abs(side) / width));
 
