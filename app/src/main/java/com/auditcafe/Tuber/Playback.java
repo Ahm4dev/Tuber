@@ -8,6 +8,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
+import android.util.LruCache;
 
 import org.json.JSONObject;
 
@@ -34,7 +35,9 @@ class Playback {
 
     private final Context context;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final ExecutorService loader = Executors.newSingleThreadExecutor();
+    private final ExecutorService loader = Executors.newFixedThreadPool(2);   // a slow one does not hold up the next
+    /** The last few: a video's picture is wanted by the player first, and then for the notification. */
+    private final LruCache<String, Bitmap> pictures = new LruCache<>(4);
     private final Runnable giveUp = this::end;
     private boolean active;
     private String artworkUrl;
@@ -146,6 +149,11 @@ class Playback {
 
     void loadPicture(String address, Consumer<Bitmap> done) {
         if (!address.startsWith("https://")) return;
+        Bitmap known = pictures.get(address);
+        if (known != null) {
+            done.accept(known);
+            return;
+        }
         loader.execute(() -> {
             try {
                 HttpURLConnection connection = (HttpURLConnection) new URL(address).openConnection();
@@ -153,7 +161,10 @@ class Playback {
                 connection.setReadTimeout(10_000);
                 try (InputStream in = connection.getInputStream()) {
                     Bitmap bitmap = BitmapFactory.decodeStream(in);
-                    if (bitmap != null) handler.post(() -> done.accept(bitmap));
+                    if (bitmap != null) handler.post(() -> {
+                        pictures.put(address, bitmap);
+                        done.accept(bitmap);
+                    });
                 } finally {
                     connection.disconnect();
                 }

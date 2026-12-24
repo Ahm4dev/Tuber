@@ -4,16 +4,19 @@
 #   tools/update-ublock.sh /path/to/uBOL-home
 set -eu
 from="$1"
-to="$(cd "$(dirname "$0")/.." && pwd)/app/src/main/assets/ublock"
-rm -rf "$to"
-mkdir -p "$to"
+app="$(cd "$(dirname "$0")/.." && pwd)/app"
+to="$app/src/main/assets/ublock"   # goes into the app as it is
+lists="$app/blocker"               # is prepared for it by the build
+rm -rf "$to" "$lists"
+mkdir -p "$to" "$lists"
 cp "$from/LICENSE" "$to/LICENSE.txt"
 cp -r "$from/chromium/web_accessible_resources" "$to/web_accessible_resources"
 cd "$from/chromium"
-cp --parents manifest.json \
+cp manifest.json "$to"
+cp --parents \
   rulesets/main/ublock-filters.json rulesets/main/easylist.json rulesets/main/easyprivacy.json \
   rulesets/main/pgl.json rulesets/main/ublock-badware.json rulesets/main/adguard-mobile.json \
   rulesets/scripting/specific/ublock-filters.json rulesets/scripting/specific/easylist.json \
   rulesets/scripting/specific/adguard-mobile.json rulesets/scripting/specific/annoyances-overlays.json \
   rulesets/scripting/scriptlet/main/scriptlet-begin.js rulesets/scripting/scriptlet/main/ublock-filters.js \
-  rulesets/scripting/scriptlet/main/scriptlet-end.js "$to"
+  rulesets/scripting/scriptlet/main/scriptlet-end.js "$lists"

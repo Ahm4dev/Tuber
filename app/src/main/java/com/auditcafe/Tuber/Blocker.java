@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Process;
 import android.os.SystemClock;
 import android.util.Log;
 import android.webkit.WebResourceRequest;
@@ -76,18 +77,24 @@ final class Blocker {
     private static final long RETRY_MS = 60 * 60 * 1000;
     private static final int MAX_FILE = 16_000_000;
     private static final String BUNDLED = "ublock/";
+    /** What the build made of the uBlock files, see Bundle.java. */
+    private static final String PREPARED = "blocker/";
 
     /** Everything of one version of one blocker. */
     private static final class Loaded {
         final Kind kind;
         final String version;
         final String scripts;
-        volatile Rules rules;   // read after the scripts, which are needed first
+        final String css;       // the selectors of ads, as a style sheet
+        final boolean bundled;  // came with the app
+        volatile Rules rules;   // read after the others, which are needed first
 
-        Loaded(Kind kind, String version, String scripts, Rules rules) {
+        Loaded(Kind kind, String version, String scripts, String css, boolean bundled, Rules rules) {
             this.kind = kind;
             this.version = version;
             this.scripts = scripts;
+            this.css = css;
+            this.bundled = bundled;
             this.rules = rules;
         }
     }
@@ -108,7 +115,9 @@ final class Blocker {
         this.context = context;
         home = new File(context.getFilesDir(), "blocker");
         chosen = savedChoice();
-        first = Executors.newSingleThreadExecutor().submit(this::loadScripts);
+        ExecutorService once = Executors.newSingleThreadExecutor();
+        first = once.submit(this::loadScripts);
+        once.shutdown();
         worker.execute(this::loadRules);
     }
 
@@ -151,35 +160,41 @@ final class Blocker {
         return chosen == Kind.NONE ? "" : current().scripts;
     }
 
-    /** The selectors of ads, as a style sheet; empty until the rules are ready. */
+    /** The selectors of ads, as a style sheet. */
     String css() {
-        Rules rules = chosen == Kind.NONE ? null : current().rules;
-        return rules == null ? "" : rules.css;
+        return chosen == Kind.NONE ? "" : current().css;
     }
 
     // ---- Start ----
 
     private Loaded loadScripts() throws IOException {
-        Kind kind = chosen == Kind.NONE ? Kind.UBLOCK : chosen;
-        Loaded found = fromFolder(kind);
-        if (kind == Kind.UBLOCK) {
-            String bundled = bundledVersion();
-            if (found == null || compare(found.version, bundled) < 0) found = null;
-        } else if (found == null) {
-            found = fromFolder(Kind.UBLOCK);   // until the next update brings the other one back
-        }
-        if (found == null) found = new Loaded(Kind.UBLOCK, bundledVersion(), ublockScripts(this::asset), null);
+        Loaded found = stored(chosen == Kind.NONE ? Kind.UBLOCK : chosen);
+        if (found == null) found = stored(Kind.UBLOCK);   // until the next update brings the other one back
+        if (found == null) found = bundled();
         loaded = found;
         return found;
     }
 
-    private Loaded fromFolder(Kind kind) {
+    private Loaded bundled() throws IOException {
+        try (DataInputStream in = openRules(null)) {
+            return new Loaded(Kind.UBLOCK, bundledVersion(), text(context.getAssets().open(PREPARED + "scripts.js")),
+                    Rules.readCss(in), true, null);
+        }
+    }
+
+    /** What was downloaded, without its rules. Null if there is nothing, or nothing newer than what the app brings. */
+    private Loaded stored(Kind kind) throws IOException {
         File folder = installed(kind);
         if (folder == null) return null;
-        try {
-            return new Loaded(kind, folder.getName(), text(new FileInputStream(new File(folder, "scripts.js"))), null);
-        } catch (IOException e) {
-            Log.w("Tuber", "The blocker's files are damaged", e);
+        if (kind == Kind.UBLOCK && compare(folder.getName(), bundledVersion()) <= 0) {
+            App.delete(folder);
+            return null;
+        }
+        try (DataInputStream in = openRules(folder)) {
+            return new Loaded(kind, folder.getName(), text(new FileInputStream(new File(folder, "scripts.js"))),
+                    Rules.readCss(in), false, null);
+        } catch (IOException e) {   // or stored by an older version of the app
+            Log.w("Tuber", "The blocker's files cannot be read", e);
             App.delete(folder);
             return null;
         }
@@ -189,26 +204,24 @@ final class Blocker {
         long start = SystemClock.elapsedRealtime();
         try {
             Loaded now = first.get();
-            File folder = folder(now.kind, now.version);
-            if (folder.exists()) {
-                try {
-                    now.rules = read(folder);
-                } catch (IOException e) {
-                    Log.w("Tuber", "The rules are damaged", e);
-                    App.delete(folder);
-                }
-            }
-            if (now.rules == null) {   // nothing usable, so start again from what came with the app
-                now = loaded = install(ublock(this::asset, bundledVersion()));
-            } else if (now.kind == Kind.UBLOCK && !now.scripts.startsWith(Rules.FOR_YOUTUBE)) {   // stored by 1.4.21
-                now = loaded = install(new Loaded(now.kind, now.version, Rules.forYouTube(now.scripts), now.rules));
+            try {
+                now.rules = readRules(now);
+            } catch (IOException e) {
+                if (now.bundled) throw e;
+                Log.w("Tuber", "The rules are damaged", e);
+                App.delete(folder(now.kind, now.version));
+                now = bundled();
+                now.rules = readRules(now);
+                loaded = now;
+                tellChanged();
             }
             Log.i("Tuber", now.kind + " " + now.version + ": " + now.rules.size() + " rules in "
                     + (SystemClock.elapsedRealtime() - start) + " ms");
-            tellChanged();   // the style sheet is known only now
         } catch (Exception e) {
             Log.e("Tuber", "No rules", e);
         }
+        // Updates have a lot to work out; they must not get in the way of what is on the screen.
+        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND);
     }
 
     private void tellChanged() {
@@ -220,20 +233,23 @@ final class Blocker {
     /** Fetches the blocker first if it is not here yet. If that fails, the present one stays. */
     void choose(Kind kind, Consumer<Boolean> done) {
         worker.execute(() -> {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT);   // the user waits for it
             boolean ok = true;
             try {
                 if (kind != Kind.NONE && loaded.kind != kind) {
-                    Loaded next = fromFolder(kind);
+                    Loaded next = stored(kind);
+                    if (next == null && kind == Kind.UBLOCK) next = bundled();
                     if (next != null) {
                         try {
-                            next.rules = read(folder(kind, next.version));
+                            next.rules = readRules(next);
                         } catch (IOException e) {
+                            if (next.bundled) throw e;
                             next = null;
                         }
                     }
                     if (next == null) {
-                        next = kind == Kind.UBLOCK ? install(ublock(this::asset, bundledVersion())) : install(fetch(kind, null));
-                        if (kind != Kind.UBLOCK) checked(kind);
+                        next = install(fetch(kind, null));
+                        checked(kind);
                     }
                     loaded = next;
                 }
@@ -244,6 +260,7 @@ final class Blocker {
                 Log.w("Tuber", kind + " could not be fetched", e);
                 ok = false;
             }
+            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND);
             boolean answer = ok;
             ui.post(() -> done.accept(answer));
         });
@@ -304,11 +321,12 @@ final class Blocker {
         List<String> texts = new ArrayList<>();
         for (String list : ADGUARD) texts.add(download(list, MAX_FILE));
         Rules rules = Rules.compileLists(texts);
-        return new Loaded(kind, listVersion(texts), adguardScripts(rules), rules);
+        return new Loaded(kind, listVersion(texts), adguardScripts(rules), rules.css, false, rules);
     }
 
     private Loaded ublock(Rules.Source source, String version) throws IOException, JSONException {
-        return new Loaded(Kind.UBLOCK, version, Rules.forYouTube(ublockScripts(source)), Rules.compile(source));
+        Rules rules = Rules.compile(source);
+        return new Loaded(Kind.UBLOCK, version, Rules.forYouTube(ublockScripts(source)), rules.css, false, rules);
     }
 
     private static String ublockScripts(Rules.Source source) throws IOException {
@@ -413,11 +431,17 @@ final class Blocker {
         return fresh;
     }
 
-    private static Rules read(File folder) throws IOException {
-        try (DataInputStream in = new DataInputStream(new BufferedInputStream(
-                new FileInputStream(new File(folder, "rules.bin")), 65536))) {
+    private Rules readRules(Loaded of) throws IOException {
+        try (DataInputStream in = openRules(of.bundled ? null : folder(of.kind, of.version))) {
             return Rules.read(in);
         }
+    }
+
+    /** @param folder null for the rules that came with the app */
+    private DataInputStream openRules(File folder) throws IOException {
+        InputStream from = folder == null ? context.getAssets().open(PREPARED + "rules.bin")
+                : new FileInputStream(new File(folder, "rules.bin"));
+        return new DataInputStream(new BufferedInputStream(from, 65536));
     }
 
     private SharedPreferences prefs() {

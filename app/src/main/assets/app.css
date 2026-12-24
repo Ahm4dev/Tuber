@@ -11,6 +11,10 @@ ytm-pivot-bar-renderer {
 }
 ytm-app { padding-bottom: 0 !important; }
 
+/* Until the site's dark style sheet is there, see page.js. As a picture, it leaves the colour to be read. */
+html.tuber-hold { background-image: linear-gradient(#0f0f0f, #0f0f0f) !important; }
+html.tuber-hold body { visibility: hidden !important; }
+
 /* Immediate feedback under the finger. */
 ytm-rich-item-renderer:active, ytm-video-with-context-renderer:active,
 ytm-compact-video-renderer:active, yt-lockup-view-model:active {

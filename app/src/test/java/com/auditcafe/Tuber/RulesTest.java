@@ -21,7 +21,7 @@ public class RulesTest {
 
     @BeforeClass
     public static void compile() throws Exception {
-        Path folder = Path.of("src/main/assets/ublock");
+        Path folder = Path.of("blocker");
         Rules made = Rules.compile(path -> Files.readString(folder.resolve(path)));
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         made.write(new DataOutputStream(bytes));
@@ -34,7 +34,7 @@ public class RulesTest {
     @Test
     public void scriptsAreCutToYouTube() throws Exception {
         StringBuilder all = new StringBuilder();
-        for (String path : Rules.scripts()) all.append(Files.readString(Path.of("src/main/assets/ublock", path))).append('\n');
+        for (String path : Rules.scripts()) all.append(Files.readString(Path.of("blocker", path))).append('\n');
         String cut = Rules.forYouTube(all.toString());
         System.out.println("scripts: " + all.length() + " -> " + cut.length());
         assertTrue(cut.length() < all.length() / 2);

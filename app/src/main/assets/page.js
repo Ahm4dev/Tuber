@@ -1,6 +1,6 @@
 // Runs before the page's own scripts. The app puts these in front of it: ROLE ("lists", "shorts" or
 // "watch"; each is a page of its own, so that none loses its place), CSS, BLOCKING (whether an ad
-// blocker is on) and QUALITY (lines of Shorts, 0 for automatic).
+// blocker is on), QUALITY (lines of Shorts, 0 for automatic) and HOLD (see "No white flash").
 if (window.top === window && !window.tuberOpen) {
   const native = window.tuberNative;
   const post = (message) => native?.postMessage(JSON.stringify(message));
@@ -24,6 +24,31 @@ if (window.top === window && !window.tuberOpen) {
       document.documentElement.append(style);
     };
     if (document.documentElement) add(); else addEventListener("DOMContentLoaded", add);
+  }
+
+  // ---- No white flash in the dark ----
+  // The site is white until it has fetched its dark style sheet. The page stays dark and empty for
+  // that long; not for people who chose the light look on a dark phone, whom HOLD leaves out.
+  let holding = HOLD && ROLE !== "shorts" && matchMedia("(prefers-color-scheme: dark)").matches
+    && location.hostname === "m.youtube.com";
+  if (holding) {
+    const hold = (on) => document.documentElement?.classList.toggle("tuber-hold", on);
+    let loaded = 0;
+    addEventListener("load", () => { loaded = Date.now(); });
+    const began = Date.now();
+    const timer = setInterval(() => {
+      const root = document.documentElement;
+      if (!root) return;
+      hold(true);
+      const dark = getComputedStyle(root).backgroundColor.match(/\d+/g)?.slice(0, 3).every((part) => part < 80)
+        && !/, 0\)$/.test(getComputedStyle(root).backgroundColor);
+      if (!dark && !(loaded && Date.now() - loaded > 1500) && Date.now() - began < 8000) return;
+      clearInterval(timer);
+      holding = false;
+      hold(false);
+      tint();
+    }, 30);
+    if (document.documentElement) hold(true);
   }
 
   // ---- Playback goes on when the app is out of sight ----
@@ -621,6 +646,7 @@ if (window.top === window && !window.tuberOpen) {
 
   let color = "";
   function tint() {
+    if (holding) return;
     const now = getComputedStyle(document.documentElement).backgroundColor;
     if (now === color || !/^rgb\(/.test(now)) return;
     color = now;

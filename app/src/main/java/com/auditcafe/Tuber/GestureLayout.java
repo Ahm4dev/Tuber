@@ -74,6 +74,18 @@ public class GestureLayout extends FrameLayout {
         invalidate();
     }
 
+    private boolean covered;
+
+    /**
+     * Under the open player nothing here can be seen, yet all of it would be drawn again with every
+     * frame of the video.
+     */
+    void setCovered(boolean on) {
+        if (covered == on) return;
+        covered = on;
+        invalidate();
+    }
+
     @Override
     protected boolean drawChild(Canvas canvas, View child, long time) {
         return !(child instanceof PageView view && view.unseen) && super.drawChild(canvas, child, time);
@@ -171,6 +183,7 @@ public class GestureLayout extends FrameLayout {
 
     @Override
     protected void dispatchDraw(Canvas canvas) {
+        if (covered) return;
         super.dispatchDraw(canvas);
         if (pull > 0.01f) drawPull(canvas);
         if (showLevel) drawLevel(canvas);

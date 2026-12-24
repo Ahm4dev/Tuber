@@ -12,8 +12,10 @@ public class App extends Application {
     public void onCreate() {
         super.onCreate();
         blocker = new Blocker(this);
-        UpdateJob.schedule(this);
-        new Thread(this::removeOld, "clean-up").start();
+        new Thread(() -> {   // nothing here is worth waiting for
+            UpdateJob.schedule(this);
+            removeOld();
+        }, "clean-up").start();
     }
 
     SharedPreferences prefs() {
