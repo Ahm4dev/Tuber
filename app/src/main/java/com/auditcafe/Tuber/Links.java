@@ -12,6 +12,8 @@ final class Links {
 
     private static final Pattern URL = Pattern.compile("https?://[^\\s<>\"'«»()\\[\\]]+");
     private static final Pattern GOOGLE = Pattern.compile("(.+\\.)?google\\.(com?\\.)?[a-z]{2,3}");
+    /** Those of Google's sites that belong to the session: signing in, consent and the account. */
+    private static final Pattern ACCOUNT = Pattern.compile("(accounts|consent|myaccount)\\.google\\.(com?\\.)?[a-z]{2,3}");
 
     private Links() {}
 
@@ -44,7 +46,11 @@ final class Links {
 
     /** Turns the various forms of an address into the one the mobile site uses. */
     static Uri mobile(Uri uri) {
-        if (!isSite(uri)) return uri;
+        // The music site and the one for embedding have the same videos.
+        String site = host(uri);
+        boolean other = isWeb(uri) && (site.equals("music.youtube.com") && kind(uri) == Kind.WATCH
+                || within(site, "youtube-nocookie.com"));
+        if (!isSite(uri) && !other) return uri;
         Uri.Builder out = uri.buildUpon().scheme("https").authority("m.youtube.com");
         List<String> parts = uri.getPathSegments();
         String id = null;
@@ -60,8 +66,28 @@ final class Links {
         return out.build();
     }
 
-    static boolean isInternal(Uri uri) {
-        return isYouTube(uri) || (isWeb(uri) && GOOGLE.matcher(host(uri)).matches());
+    /**
+     * Whether a link on YouTube stays in the app. Others of Google, such as a form or the Play Store in
+     * a description, do not: they would take the place of the video.
+     *
+     * @param redirect YouTube's server sent it here, as it does to have a question answered
+     */
+    static boolean isInternal(Uri uri, boolean redirect) {
+        return isYouTube(uri) || isWeb(uri) && (redirect ? GOOGLE : ACCOUNT).matcher(host(uri)).matches();
+    }
+
+    /** The address to give to others: short, and without what the mobile site adds for itself. */
+    static String shareable(String address) {
+        Uri uri = Uri.parse(address);
+        if (!isSite(uri)) return address;
+        String id = kind(uri) == Kind.WATCH ? uri.getQueryParameter("v") : null;
+        Uri.Builder out = id != null ? Uri.parse("https://youtu.be").buildUpon().appendPath(id)
+                : uri.buildUpon().scheme("https").authority("www.youtube.com").clearQuery().fragment(null);
+        for (String name : uri.getQueryParameterNames()) {
+            if (List.of("pp", "si", "app", "persist_app", "themeRefresh").contains(name) || id != null && name.equals("v")) continue;
+            out.appendQueryParameter(name, uri.getQueryParameter(name));
+        }
+        return out.build().toString();
     }
 
     /** Unwraps youtube.com/redirect?q=..., the form links in descriptions take. */

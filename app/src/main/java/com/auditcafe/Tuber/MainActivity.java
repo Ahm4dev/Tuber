@@ -7,6 +7,7 @@ import android.app.ActivityManager;
 import android.app.PictureInPictureParams;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -16,9 +17,13 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.media.AudioManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
@@ -200,12 +205,54 @@ public class MainActivity extends Activity {
         mark.animate().scaleX(1.08f).scaleY(1.08f).setDuration(1600).start();
         root.postDelayed(this::hideCover, 25_000);
         lists.loadUrl(lastPage());
-        if (state == null) openFrom(getIntent());   // otherwise it was already followed, before the window was made anew
+        if (state != null) {
+            place = state.getString("place");   // a link was already followed, before the window was made anew
+        } else if ((getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
+            openFrom(getIntent());
+        }
     }
 
     private boolean night() {
         return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    // ---- Coming back after Android has closed the app, or its pages, to have the memory ----
+
+    /** The video or Short to be opened again, once this window is in front. */
+    private String place;
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putString("place", gone || place != null ? place : place());
+    }
+
+    /** The address of what is being watched, and from which moment on; null for a list. */
+    private String place() {
+        if (player.state() == PlayerLayout.State.OPEN && !watching.isEmpty()) {
+            Uri.Builder video = Uri.parse(Links.HOME + "watch").buildUpon().appendQueryParameter("v", watching);
+            Uri now = Uri.parse(watch.url);
+            if (Links.isSite(now) && watching.equals(now.getQueryParameter("v")) && now.getQueryParameter("list") != null) {
+                video.appendQueryParameter("list", now.getQueryParameter("list"));
+            }
+            long second = playing == watch ? playback.position() / 1000 : 0;
+            if (second > 5 && second < playback.duration - 10) video.appendQueryParameter("t", String.valueOf(second));
+            return video.toString();
+        }
+        return inShorts && Uri.parse(shorts.url).getPathSegments().size() == 2 ? shorts.url : null;
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // A window that is made anew out of sight passes through here too; nothing may be heard of it.
+        if (place != null) root.post(() -> {
+            if (!started || place == null) return;
+            String address = place;
+            place = null;
+            go(Uri.parse(address), null);
+        });
     }
 
     // ---- Pages ----
@@ -258,7 +305,8 @@ public class MainActivity extends Activity {
         };
         String css = asset("app.css") + "\n" + app.blocker.css();
         return "(() => {\nconst ROLE = '" + role + "', BLOCKING = " + (app.blocker.chosen() != Blocker.Kind.NONE)
-                + ", QUALITY = " + shortsQuality() + ", CSS = " + JSONObject.quote(css + (page == shorts ? ":root{--tuber-top:" + statusDp() + "px}" : "")) + ";\n"
+                + ", QUALITY = " + shortsQuality() + ", HOLD = " + !app.prefs().getBoolean("light_at_night", false)
+                + ", CSS = " + JSONObject.quote(css + (page == shorts ? ":root{--tuber-top:" + statusDp() + "px}" : "")) + ";\n"
                 + asset("page.js") + "\n})();";
     }
 
@@ -341,7 +389,7 @@ public class MainActivity extends Activity {
             watching = "";
             watch.loadUrl(Links.HOME);
             prepareSoon(6000);
-        } else if (!inShorts && !shortsBehind && (shorts == null || !shorts.waiting || shorts.stale)
+        } else if (!saving() && !inShorts && !shortsBehind && (shorts == null || !shorts.waiting || shorts.stale)
                 && !noScripts && WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) {
             needShorts();
             shorts.onResume();
@@ -350,6 +398,13 @@ public class MainActivity extends Activity {
             shorts.waiting = true;
         }
     };
+
+    /** Whether the user asked the phone to be careful with data or the battery. */
+    private boolean saving() {
+        ConnectivityManager network = getSystemService(ConnectivityManager.class);
+        return getSystemService(PowerManager.class).isPowerSaveMode() || network.isActiveNetworkMetered()
+                && network.getRestrictBackgroundStatus() == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED;
+    }
 
     @Override
     public void onUserInteraction() {
@@ -584,7 +639,9 @@ public class MainActivity extends Activity {
 
     private void openFrom(Intent intent) {
         String requested = requestedUrl(intent);
-        if (requested != null) go(Uri.parse(requested), null);
+        if (requested == null) return;
+        place = null;
+        go(Uri.parse(requested), null);
     }
 
     private static String requestedUrl(Intent intent) {
@@ -640,7 +697,10 @@ public class MainActivity extends Activity {
                 page.color = Color.rgb(rgb.optInt(0) & 255, rgb.optInt(1) & 255, rgb.optInt(2) & 255);
                 page.setBackgroundColor(page.color);
                 if (page == lists) {
-                    app.prefs().edit().putInt(new Palette(page.color).dark ? "page_night" : "page_day", page.color).apply();
+                    boolean dark = new Palette(page.color).dark;
+                    SharedPreferences.Editor prefs = app.prefs().edit().putInt(dark ? "page_night" : "page_day", page.color);
+                    if (night() && Links.isSite(Uri.parse(page.url))) prefs.putBoolean("light_at_night", !dark);
+                    prefs.apply();
                 }
                 update();
             }
@@ -687,11 +747,18 @@ public class MainActivity extends Activity {
         for (PageView page : pages()) {
             page.keepAlive = page == playing && playback.playing && app.backgroundPlay();
         }
-        root.setKeepScreenOn(playback.playing && (player.state() == PlayerLayout.State.OPEN || inShorts));
+        keepScreenOn();
+        if (fullscreen != null && playback.videoWidth > 0) turn();   // the next one may have another shape
         root.removeCallbacks(tick);
         if (playing != null && playing == watch && playback.isActive()) tick.run();
         if (playback.playing) root.removeCallbacks(prepare);
         prepareFloating();
+    }
+
+    /** Only while something plays: a video left paused in full screen would empty the battery. */
+    private void keepScreenOn() {
+        root.setKeepScreenOn(playback.playing
+                && (player.state() == PlayerLayout.State.OPEN || inShorts || fullscreen != null));
     }
 
     private final Runnable tick = new Runnable() {
@@ -727,6 +794,10 @@ public class MainActivity extends Activity {
         @Override
         public void onCovering(boolean all) {
             stage.setCovered(all);
+            // Nor may a screen reader find it there.
+            int hidden = all ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO;
+            stage.setImportantForAccessibility(hidden);
+            nav.setImportantForAccessibility(hidden);
         }
 
         @Override
@@ -768,9 +839,8 @@ public class MainActivity extends Activity {
                 lists.loadUrl(uri.toString());
                 return true;
             }
-            if (Links.isInternal(uri)) return false;
             // Only links on YouTube itself leave the app; a sign-in may pass through other sites.
-            if (!page.onYouTube) return false;
+            if (!page.onYouTube || Links.isInternal(uri, request.isRedirect())) return false;
             openOutside(uri);
             return true;
         }
@@ -860,6 +930,7 @@ public class MainActivity extends Activity {
             if (gone) return true;
             gone = true;
             Log.w("Tuber", "The page's process is gone, crashed: " + detail.didCrash());
+            if (place == null && !detail.didCrash()) place = place();   // a crash might come from just that video
             stopPlaying();
             long now = SystemClock.elapsedRealtime();
             boolean again = detail.didCrash() && now - lastCrash < 120_000;
@@ -1066,7 +1137,7 @@ public class MainActivity extends Activity {
         PageView page = front();
         Sheet sheet = new Sheet(this, palette)
                 .action(R.drawable.row_reload, R.string.reload, null, () -> reload(page))
-                .action(R.drawable.row_share, R.string.share, null, () -> share(page.url))
+                .action(R.drawable.row_share, R.string.share, null, () -> share(Links.shareable(page.url)))
                 .action(R.drawable.row_shield, R.string.adblock, getString(app.blocker.chosen().title), this::chooseBlocker)
                 .action(R.drawable.row_quality, R.string.shorts_quality, qualityName(shortsQuality()), this::chooseQuality)
                 .toggle(R.drawable.row_background, R.string.background_play, true, app.backgroundPlay(), () -> {
@@ -1210,12 +1281,8 @@ public class MainActivity extends Activity {
         full.setVisibility(on ? View.VISIBLE : View.GONE);
         update();
         if (!on) setBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE);
-        if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        boolean upright = playback.videoHeight > playback.videoWidth;
-        setRequestedOrientation(on && !upright
-                ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        keepScreenOn();
+        turn();
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController bars = getWindow().getInsetsController();
             if (bars != null) {
@@ -1232,6 +1299,13 @@ public class MainActivity extends Activity {
         }
         root.requestApplyInsets();
         prepareFloating();
+    }
+
+    /** Turns the screen for a wide video that fills it. */
+    private void turn() {
+        int wanted = fullscreen != null && playback.videoHeight <= playback.videoWidth
+                ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+        if (wanted != getRequestedOrientation()) setRequestedOrientation(wanted);
     }
 
     /** Shown while the screen is still turning, the system's buttons can stay invisible. */
@@ -1308,6 +1382,29 @@ public class MainActivity extends Activity {
         showPlaying();
         prepareSoon(4000);
         app.blocker.updateIfDue();
+        network = new Connection();
+        getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(network);
+    }
+
+    private Connection network;
+
+    /** Loads a page that failed as soon as there is a connection again. */
+    private final class Connection extends ConnectivityManager.NetworkCallback {
+        private boolean works;
+
+        @Override
+        public void onCapabilitiesChanged(Network which, NetworkCapabilities now) {
+            boolean before = works;
+            works = now.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+            if (works && !before) runOnUiThread(() -> {
+                if (network == this && under().failedUrl != null) reload(under());
+            });
+        }
+
+        @Override
+        public void onLost(Network which) {
+            works = false;
+        }
     }
 
     @Override
@@ -1324,6 +1421,8 @@ public class MainActivity extends Activity {
         super.onStop();
         started = false;
         playback.hidden = true;
+        getSystemService(ConnectivityManager.class).unregisterNetworkCallback(network);
+        network = null;
         root.removeCallbacks(prepare);
         if (Links.isSite(Uri.parse(lists.url)) && lists.failedUrl == null) {
             app.prefs().edit().putString("last_url", lists.url)

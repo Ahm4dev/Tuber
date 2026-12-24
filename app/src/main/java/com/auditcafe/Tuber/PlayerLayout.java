@@ -95,6 +95,8 @@ public class PlayerLayout extends FrameLayout {
         closeButton = findViewById(R.id.mini_close);
         playButton.setOnClickListener(v -> listener.onPlayPause());
         closeButton.setOnClickListener(v -> close());
+        bar.setOnClickListener(v -> open());   // for screen readers; fingers are followed below
+        content.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         content.setPivotX(0);
         content.setPivotY(0);
     }
@@ -128,6 +130,9 @@ public class PlayerLayout extends FrameLayout {
             side = 0;
         }
         state = next;
+        // Small or closed, the page is still there but cannot be used.
+        content.setImportantForAccessibility(next == State.OPEN ? IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                : IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         listener.onPlayerState(next);
     }
 
