@@ -101,6 +101,7 @@ public class RulesTest {
                 "||only.example^$domain=other.com", "||here.example/ad$domain=youtube.com|other.com",
                 "/banner/*/ad.$image,~third-party", "||gone.example^$popup", "/^https:.*ad/$script",
                 "||swap.example/x.js$script,redirect=noopjs", "||hard.example^$important", "@@||hard.example^",
+                "||vital.example/x.js$important,script,redirect=noopjs", "@@||vital.example^",
                 "example.com##.other", "##.general", "youtube.com##.ad", "m.youtube.com##.kept", "youtube.com#@#.kept",
                 "youtube.com#%#//scriptlet('set-constant', 'a.b', 'it\\'s, ok')", "youtube.com#%#run()",
                 "www.youtube.com#%#//scriptlet('no')")));
@@ -113,6 +114,7 @@ public class RulesTest {
         assertEquals(Rules.PASS, list.check("https://gone.example/", "gone.example", Rules.XHR, "GET"));
         assertEquals("noop.js", list.check("https://swap.example/x.js", "swap.example", Rules.SCRIPT, "GET"));
         assertEquals(Rules.BLOCK, list.check("https://hard.example/", "hard.example", Rules.XHR, "GET"));
+        assertEquals("noop.js", list.check("https://vital.example/x.js", "vital.example", Rules.SCRIPT, "GET"));
         assertEquals(".ad{display:none!important}\n", list.css);
         assertEquals(java.util.List.of(
                 new Rules.Scriptlet("set-constant", java.util.List.of("a.b", "it's, ok")),

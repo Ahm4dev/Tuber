@@ -224,6 +224,12 @@ if (window.top === window && !window.tuberOpen) {
   };
 
   const idOf = (url) => url.searchParams.get("v") || url.pathname.match(/^\/shorts\/([\w-]+)/)?.[1] || "";
+  // Moments are written as 90, 90s or 1h2m3s.
+  const secondsOf = (url) => {
+    const [, h, m, s] = (url.searchParams.get("t") || "").match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/) || [];
+    return (h || 0) * 3600 + (m || 0) * 60 + Number(s || 0);
+  };
+  const listOf = (url) => url.searchParams.get("list") || "";
   const here = (url) => location.pathname === url.pathname && idOf(new URL(location.href)) === idOf(url);
 
   const DETAILS = "ytm-slim-video-metadata-section-renderer";
@@ -235,7 +241,15 @@ if (window.top === window && !window.tuberOpen) {
     const url = new URL(href, location.href);
     const mine = ++turn;
     const path = url.pathname + url.search;
-    if (ROLE === "watch" && here(url)) { ready(url, mine); return; }
+    // The same video in another playlist is a page of its own.
+    const again = ROLE === "watch" && here(url);
+    if (again && (!listOf(url) || listOf(url) === listOf(new URL(location.href)))) {
+      const start = secondsOf(url);
+      if (start && !endpoint) window.tuberMedia("seek", start);
+      window.tuberMedia("play");   // the app stopped it before it asked
+      ready(url, mine);
+      return;
+    }
     if (!able()) {   // still loading
       const began = Date.now();
       const timer = setInterval(() => {
@@ -245,14 +259,14 @@ if (window.top === window && !window.tuberOpen) {
       }, 40);
       return;
     }
-    const before = [document.querySelector(DETAILS), document.querySelector(PROBLEM)];
+    const before = again ? [] : [document.querySelector(DETAILS), document.querySelector(PROBLEM)];
     if (!endpoint && ROLE === "watch") {
       endpoint = {
         commandMetadata: { webCommandMetadata: { url: path, webPageType: "WEB_PAGE_TYPE_WATCH", rootVe: 3832 } },
         watchEndpoint: { videoId: idOf(url) },
       };
-      const list = url.searchParams.get("list");
-      const start = parseInt(url.searchParams.get("t"), 10);
+      const list = listOf(url);
+      const start = secondsOf(url);
       if (list) endpoint.watchEndpoint.playlistId = list;
       if (start) endpoint.watchEndpoint.startTimeSeconds = start;
     }
