@@ -12,8 +12,8 @@ android {
         applicationId 'com.auditcafe.Tuber'
         minSdk 26
         targetSdk 37
-        versionCode 18
-        versionName '1.4.30'
+        versionCode 19
+        versionName '1.4.31'
     }
     signingConfigs {
         if (keyFile.exists()) release {

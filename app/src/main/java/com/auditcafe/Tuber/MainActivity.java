@@ -29,6 +29,7 @@ import android.util.Log;
 import android.util.Rational;
 import android.view.Display;
 import android.view.KeyEvent;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -813,6 +814,7 @@ public class MainActivity extends Activity {
                 hideCover();
             }
             if (message.has("quality")) app.prefs().edit().putInt("video_quality", message.getInt("quality")).apply();
+            if (message.has("held")) page.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
             if (message.has("share")) share(message.getString("share"));
             JSONArray rgb = message.optJSONArray("color");
             if (rgb != null && rgb.length() == 3 && page != shorts) {   // black is right around those

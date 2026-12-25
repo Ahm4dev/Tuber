@@ -77,6 +77,7 @@ public class RulesTest {
                 "https://m.youtube.com/sw.js",
         }) assertEquals(url, Rules.PASS, ask(url, Rules.XHR | Rules.SCRIPT));
         assertEquals(Rules.PASS, ask("https://i.ytimg.com/vi/aqz-KE-bpKQ/hqdefault.jpg", Rules.IMAGE));
+        assertEquals(Rules.PASS, ask("https://i.ytimg.com/c_exp/UgwXSq/IMFb_webp_animated_original_aspect_ratio.webp?sqp=a&rs=b", Rules.IMAGE));
         assertEquals(Rules.PASS, ask("https://yt3.ggpht.com/a/default-user=s48-c", Rules.IMAGE));
         assertEquals(Rules.PASS, ask("https://fonts.gstatic.com/s/roboto/v1/a.woff2", Rules.FONT));
     }
