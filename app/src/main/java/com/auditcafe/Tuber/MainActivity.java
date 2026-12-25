@@ -116,6 +116,7 @@ public class MainActivity extends Activity {
     private boolean shortsBehind;     // a list was opened from Shorts, which "back" returns to
     private int shortsDepth;          // where the lists were in their history at that time
     private boolean signingIn;
+    private String account;           // what the cookie of the one signed in was, empty for none
     private int listTab = NavBar.HOME;
     private boolean noScripts;        // an old WebView: scripts are added once a page has begun
     private boolean lookChosen;       // dark or light was chosen on the site, which then does not follow the phone
@@ -403,6 +404,17 @@ public class MainActivity extends Activity {
 
     private int statusDp() {
         return Math.round(statusHeight / getResources().getDisplayMetrics().density);
+    }
+
+    /** Whether another account is in use than the last time, or none. The cookie is all that says so. */
+    private boolean accountChanged() {
+        String cookies = CookieManager.getInstance().getCookie(Links.HOME);
+        java.util.regex.Matcher found = java.util.regex.Pattern.compile("(?:^|; )LOGIN_INFO=([^;]*)")
+                .matcher(cookies == null ? "" : cookies);
+        String now = found.find() ? found.group(1) : "";
+        boolean changed = account != null && !account.equals(now);
+        account = now;
+        return changed;
     }
 
     private void needShorts() {
@@ -965,7 +977,7 @@ public class MainActivity extends Activity {
                 String host = Uri.parse(address).getHost();
                 if ("accounts.google.com".equals(host)) {
                     signingIn = true;
-                } else if (signingIn && Links.isSite(Uri.parse(address))) {
+                } else if (Links.isSite(Uri.parse(address)) && (accountChanged() || signingIn)) {
                     signingIn = false;
                     for (PageView other : pages()) other.stale = other != lists;
                     prepareSoon(4000);

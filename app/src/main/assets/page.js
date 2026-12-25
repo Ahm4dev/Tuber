@@ -305,6 +305,7 @@ if (window.top === window && !window.tuberOpen) {
 
   const DETAILS = "ytm-slim-video-metadata-section-renderer";
   const TITLE = "ytm-slim-video-information-renderer";   // with the line under it; opens the description
+  const NAME = "ytm-video-description-header-renderer :is(.header-title, h1, h2)";   // the title again, in there
   const PROBLEM = ".player-error-overlay";   // says why there is no video
 
   // Opens an address within this page, without loading the page again if that is possible.
@@ -652,7 +653,6 @@ if (window.top === window && !window.tuberOpen) {
     let settle = 0;
     let patience = 0;
     let afterwards = null;   // to be clicked when the open one has gone
-    let own = 0;   // the room that the site itself leaves under the title and the buttons
     let before = 0;   // where the page was when the sheet was opened
     let last = 0;
     addEventListener("scroll", () => { last = scrollY; }, { passive: true });
@@ -662,7 +662,7 @@ if (window.top === window && !window.tuberOpen) {
       for (let one = part; one; one = one.offsetParent) top += one.offsetTop;
       return top;
     };
-    const under = (part) => parseFloat(getComputedStyle(part).paddingBottom) || 0;
+    const room = (part) => parseFloat(getComputedStyle(part).borderBottomWidth) || 0;   // what is made for the sheet
     const fit = () => {
       const above = document.querySelector(DETAILS);
       if (!inPage || !above) return;
@@ -670,16 +670,15 @@ if (window.top === window && !window.tuberOpen) {
       const set = (name, length) => {
         if (style.getPropertyValue(name) !== `${length}px`) style.setProperty(name, `${length}px`);
       };
-      set("--tuber-at", topOf(above) + above.offsetHeight - under(above) + own - topOf(inPage.offsetParent));
+      set("--tuber-at", topOf(above) + above.offsetHeight - room(above) - topOf(inPage.offsetParent));
       set("--tuber-player", document.querySelector("#player-container-id")?.offsetHeight || 0);
-      set("--tuber-room", own + inPage.offsetHeight);
+      set("--tuber-room", inPage.offsetHeight);
     };
     const sizes = new ResizeObserver(fit);
 
     const enter = (sheet) => {
       inPage = sheet;
       before = last;
-      own = under(document.querySelector(DETAILS));
       sheet.setAttribute("tuber-here", "moving");
       classes().add("tuber-inline", kindOfSheet(sheet));
       const arrow = document.querySelector(`${TITLE} .slim-video-information-show-more`);
@@ -709,7 +708,7 @@ if (window.top === window && !window.tuberOpen) {
       clearTimeout(settle);
       sizes.disconnect();
       sheet.removeAttribute("tuber-here");
-      classes().remove(...Object.keys(KINDS), "tuber-titled", "tuber-arrow");
+      classes().remove(...Object.keys(KINDS), "tuber-titled", "tuber-untitled", "tuber-arrow");
       if (unfit.has(sheet) || !sheet.isConnected || !visible(sheet)) return arrive();
       going.set(sheet, openness(sheet));   // the site lets it glide away first; it is not to be seen any more
       sheet.setAttribute("tuber-gone", "");
@@ -780,34 +779,45 @@ if (window.top === window && !window.tuberOpen) {
     }, true);
 
     // The site cuts the title off after one line, on right-to-left pages even at its beginning. Here it has two, and
-    // all of them with the description, which then need not repeat it.
+    // all of them with the description, which then need not repeat it. Should there be no room for that, the one of
+    // the description takes its place: the name is never there twice.
     let titled = null;
     const unmark = () => {
       for (const part of document.querySelectorAll("[tuber-title]")) part.removeAttribute("tuber-title");
     };
+    // Letters and digits only: the site has pictures in place of emoji, and spaces of its own.
+    const plain = (text) => (text || "").normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, "");
     // Whether the site has left it no room for a second line.
     const crowded = (title) => {
       const area = title.getBoundingClientRect();
       const around = title.closest(TITLE) || title.parentElement;
       return around.getBoundingClientRect().bottom < area.bottom - 1 || [...around.querySelectorAll("*")].some((part) => {
         if (part.contains(title) || title.contains(part)) return false;
+        if (!part.textContent.trim() || !visible(part)) return false;   // such as the layer that shows a touch
         const { left, top, right, bottom, height } = part.getBoundingClientRect();
         return height && top < area.bottom - 4 && bottom > area.top + 4 && left < area.right - 4 && right > area.left + 4;
       });
     };
     showTitle = () => {
-      const texts = [document.title.replace(/ - YouTube$/, "").replace(/^\(\d+\+?\) /, ""), metadata?.title];
-      const says = (part) => texts.includes(part.textContent.trim()) && part.textContent.trim();
+      const details = document.querySelector(DETAILS);
+      const texts = [document.title.replace(/ - YouTube$/, "").replace(/^\(\d+\+?\) /, ""), metadata?.title,
+        inPage?.querySelector(NAME)?.textContent].map(plain).filter(Boolean);
+      const says = (part) => texts.includes(plain(part.textContent));
       if (!titled?.isConnected || !says(titled)) {
         unmark();
-        const parts = document.querySelector(DETAILS)?.querySelectorAll("h1, h2, h3, div, span") || [];
-        titled = [...parts].find((part) => says(part) && visible(part)) || null;
+        titled?.removeAttribute("tuber-name");
+        const parts = [...details?.querySelectorAll("h1, h2, h3, div, span") || []];
+        titled = parts.find((part) => says(part) && visible(part))
+          || parts.find((part) => /^H/.test(part.tagName) && part.closest(TITLE) && visible(part)) || null;
+        titled?.setAttribute("tuber-name", "");
         titled?.setAttribute("tuber-title", "all");
         for (const part of titled?.querySelectorAll("*") || []) if (says(part)) part.setAttribute("tuber-title", "");
         if (titled && crowded(titled)) unmark();
       }
-      const full = !!titled && titled.scrollWidth <= titled.clientWidth + 2 && titled.scrollHeight <= titled.clientHeight + 4;
-      classes().toggle("tuber-titled", full && classes().contains("tuber-about"));
+      const about = classes().contains("tuber-about") && !!titled;
+      const full = about && titled.scrollWidth <= titled.clientWidth + 2 && titled.scrollHeight <= titled.clientHeight + 4;
+      classes().toggle("tuber-titled", full);
+      classes().toggle("tuber-untitled", about && !full);
     };
   }
 

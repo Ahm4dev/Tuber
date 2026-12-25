@@ -223,7 +223,10 @@ html.tuber-inline ytm-engagement-panel[tuber-here] :is(ytm-engagement-panel-sect
 }
 html.tuber-inline ytm-engagement-panel[tuber-here] :is(ytw-scrim, .engagement-panel-drag-line) { display: none !important; }
 html.tuber-inline ytm-engagement-panel[tuber-gone] { opacity: 0 !important; pointer-events: none !important; }
-html:is(.tuber-comments, .tuber-about) ytm-slim-video-metadata-section-renderer { padding-bottom: var(--tuber-room) !important; }
+html:is(.tuber-comments, .tuber-about) ytm-slim-video-metadata-section-renderer {
+  /* As a border, what the site paints behind the title does not grow with it. */
+  border-bottom: var(--tuber-room) solid transparent !important; background-clip: padding-box !important;
+}
 /* The comments take the place of the box that opened them and of all that follows; there is no end to them. */
 html.tuber-comments ytm-slim-video-metadata-section-renderer ~ *,
 html.tuber-comments .related-chips-slot-wrapper ~ *,
@@ -246,10 +249,22 @@ html.tuber-about .slim-video-information-show-more { font-size: 0 !important; }
 html.tuber-about .slim-video-information-show-more > * { display: none !important; }
 html.tuber-about .slim-video-information-show-more::after { transform: translateY(3px) rotate(225deg); }
 html.tuber-about.tuber-arrow ytm-engagement-panel[tuber-here] .engagement-panel-section-list-header-wrapper { display: none !important; }
-html.tuber-about ytm-engagement-panel[tuber-here="set"] .engagement-panel-container { background: none !important; }
-html.tuber-about ytm-engagement-panel[tuber-here] ytm-structured-description-content-renderer { padding-top: 0 !important; }
+/* It is plain text on the page: no box around it, and none around the words of the channel. */
+html.tuber-about ytm-engagement-panel[tuber-here], html.tuber-about ytm-engagement-panel[tuber-here] :is(
+  ytm-engagement-panel-section-list-renderer, .engagement-panel-section-list-background, .engagement-panel-container,
+  .engagement-panel-content-wrapper, ytm-structured-description-content-renderer, ytm-video-description-header-renderer,
+  ytm-expandable-video-description-body-renderer, ytm-expandable-video-description-body-renderer *) {
+  background: none !important; border: 0 !important; box-shadow: none !important;
+}
+html.tuber-about ytm-expandable-video-description-body-renderer { padding: 0 !important; color: inherit !important; line-height: 1.5 !important; }
+html.tuber-about ytm-expandable-video-description-body-renderer * { line-height: inherit !important; }
+html.tuber-about ytm-expandable-video-description-body-renderer .expandable-video-description-body-main { padding: 0 !important; }
+html.tuber-about ytm-expandable-video-description-body-renderer :not(a, a *) { color: inherit !important; }
+html.tuber-about ytm-expandable-video-description-body-renderer :is(a, a *) { color: var(--yt-spec-call-to-action, #3b8edb) !important; }
+html.tuber-about ytm-engagement-panel[tuber-here] ytm-structured-description-content-renderer { padding-top: 10px !important; }
 html.tuber-about ytm-video-description-header-renderer .reel-player-header-channel-endpoint,
-html.tuber-titled ytm-video-description-header-renderer .header-title { display: none !important; }
+html.tuber-titled ytm-video-description-header-renderer :is(.header-title, h1, h2) { display: none !important; }
+html.tuber-untitled:has([tuber-here] ytm-video-description-header-renderer :is(.header-title, h1, h2)) [tuber-name] { display: none !important; }
 
 /* ---- The title of a video: two lines of it, all with the description, see page.js ---- */
 [tuber-title] { white-space: normal !important; -webkit-mask-image: none !important; mask-image: none !important; unicode-bidi: plaintext; }
