@@ -1064,13 +1064,23 @@ if (window.top === window && !window.tuberOpen) {
       const menu = card && !event.target.closest("button") && card.querySelector(MENU);
       if (!menu) return;
       const { clientX: x, clientY: y } = event.touches[0];
-      press = { x, y, timer: later(480, () => {
-        press = null;
-        // Letting go afterwards is not a tap on the video, nor on the menu that has come up under the finger.
-        held = true;
-        post({ held: true });
-        menu.click();
-      }) };
+      press = { x, y };
+      // Counted in small steps: while the page is busy it does not hear that the finger has gone, and a tap
+      // would be taken for a long press.
+      let steps = 8;
+      const step = () => {
+        const due = performance.now() + 60;
+        press.timer = later(60, () => {
+          if (performance.now() - due < 40) steps--;
+          if (steps > 0) { step(); return; }
+          press = null;
+          // Letting go afterwards is not a tap on the video, nor on the menu that has come up under the finger.
+          held = true;
+          post({ held: true });
+          menu.click();
+        });
+      };
+      step();
     }, { capture: true, passive: true });
     addEventListener("touchmove", (event) => {
       const touch = event.touches[0];
