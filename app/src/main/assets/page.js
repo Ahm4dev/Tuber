@@ -1033,6 +1033,17 @@ if (window.top === window && !window.tuberOpen) {
     document.addEventListener("playing", set, true);
   }
 
+  // ---- The picture of a video is fetched while the finger is still on it ----
+  if (ROLE !== "shorts") {
+    let resting = 0;
+    addEventListener("touchstart", (event) => {
+      clearTimeout(resting);
+      const link = event.touches.length === 1 && event.target.closest?.('a[href*="/watch?"]');
+      if (link) resting = later(30, () => post({ touched: idOf(new URL(link.href)) }));
+    }, { capture: true, passive: true });
+    addEventListener("touchmove", () => clearTimeout(resting), { capture: true, passive: true });
+  }
+
   // ---- A long press on a video opens its menu, as in any app ----
   if (ROLE !== "shorts") {
     const CARD = "ytm-video-with-context-renderer, yt-lockup-view-model, ytm-compact-video-renderer, ytm-shorts-lockup-view-model";
@@ -1278,7 +1289,11 @@ if (window.top === window && !window.tuberOpen) {
     shown = true;
     // Those would use the same thread, so not before this page has drawn itself and has time to spare.
     const idle = window.requestIdleCallback || ((work) => later(300, work));
-    requestAnimationFrame(() => idle(() => post({ shown }), { timeout: 5000 }));
+    // To be seen, though, it need not be done: it shows as soon as it is drawn.
+    requestAnimationFrame(() => {
+      later(0, () => post({ drawn: true }));
+      idle(() => post({ shown }), { timeout: 5000 });
+    });
   };
 
   // ---- The app's navigation bar ----

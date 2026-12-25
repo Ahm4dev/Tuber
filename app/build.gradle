@@ -12,8 +12,8 @@ android {
         applicationId 'com.auditcafe.Tuber'
         minSdk 26
         targetSdk 37
-        versionCode 19
-        versionName '1.4.31'
+        versionCode 20
+        versionName '1.4.32'
     }
     signingConfigs {
         if (keyFile.exists()) release {
@@ -74,6 +74,7 @@ androidComponents.onVariants(androidComponents.selector().all()) { variant ->
 dependencies {
     bundler 'org.json:json:20261213'
     implementation 'androidx.webkit:webkit:1.18.0'
+    implementation 'androidx.profileinstaller:profileinstaller:1.4.1'   // see baseline-prof.txt
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20261213'
 }
