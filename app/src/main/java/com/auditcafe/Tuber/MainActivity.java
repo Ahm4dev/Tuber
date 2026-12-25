@@ -170,8 +170,10 @@ public class MainActivity extends Activity {
                     | (typing ? WindowInsets.Type.ime() : 0));
             if (fullscreen == null) {   // what lies under the full screen keeps its size
                 safe.setPadding(edges.left, edges.top, edges.right, edges.bottom);
-                edge.getLayoutParams().height = edges.top;
-                edge.requestLayout();
+                if (edge.getLayoutParams().height != edges.top) {
+                    edge.getLayoutParams().height = edges.top;
+                    edge.requestLayout();
+                }
                 if (statusHeight != edges.top) {
                     statusHeight = edges.top;
                     if (shorts != null) {

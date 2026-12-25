@@ -666,13 +666,16 @@ if (window.top === window && !window.tuberOpen) {
     const fit = () => {
       const above = document.querySelector(DETAILS);
       if (!inPage || !above) return;
-      const { style } = document.documentElement;
-      const set = (name, length) => {
+      // On the parts that use them: on the whole page, each new length would have all of its styles worked out again.
+      const set = ({ style }, name, length) => {
         if (style.getPropertyValue(name) !== `${length}px`) style.setProperty(name, `${length}px`);
       };
-      set("--tuber-at", topOf(above) + above.offsetHeight - room(above) - topOf(inPage.offsetParent));
-      set("--tuber-player", document.querySelector("#player-container-id")?.offsetHeight || 0);
-      set("--tuber-room", inPage.offsetHeight);
+      const at = topOf(above) + above.offsetHeight - room(above) - topOf(inPage.offsetParent);
+      const covered = document.querySelector("#player-container-id")?.offsetHeight || 0;
+      const height = inPage.offsetHeight;
+      set(inPage, "--tuber-at", at);
+      set(inPage, "--tuber-player", covered);
+      set(above, "--tuber-room", height);
     };
     const sizes = new ResizeObserver(fit);
 
@@ -1233,7 +1236,12 @@ if (window.top === window && !window.tuberOpen) {
   const start = () => {
     marks();
     tint();
-    new MutationObserver(tint).observe(document.documentElement, { attributes: true });
+    // Not at once: asking for a colour right after a change makes the browser work out the styles of the whole page
+    // on the spot, in the middle of opening the comments for one. After the next picture the answer costs nothing.
+    let tinting = 0;
+    new MutationObserver(() => {
+      if (!tinting) tinting = later(100, () => { tinting = 0; tint(); });
+    }).observe(document.documentElement, { attributes: true });
     let busy = false;
     let sizes = null;
     const check = () => {

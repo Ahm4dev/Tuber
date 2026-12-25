@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -50,6 +51,8 @@ class Playback {
     String title;
     String artist;
     Bitmap artwork;
+    /** The picture of a new video is still on its way. */
+    boolean artworkComing;
     boolean canNext;
     boolean canPrevious;
     double duration;
@@ -89,6 +92,7 @@ class Playback {
         active = playing = canNext = canPrevious = false;
         title = artist = artworkUrl = null;
         artwork = null;
+        artworkComing = false;
         duration = 0;
         positionMs = 0;
         videoWidth = videoHeight = 0;
@@ -156,11 +160,20 @@ class Playback {
         if (Objects.equals(address, artworkUrl)) return;
         artworkUrl = address;
         artwork = null;
+        artworkComing = true;
         loadPicture(address, bitmap -> {
             if (!address.equals(artworkUrl)) return;
-            artwork = bitmap;
+            artwork = forNotification(bitmap);
+            artworkComing = false;
             changed();
         });
+    }
+
+    /** Without the black bars above and below, and in memory that other processes can read without a copy. */
+    private static Bitmap forNotification(Bitmap whole) {
+        int height = Math.min(whole.getHeight(), whole.getWidth() * 9 / 16);
+        Bitmap cut = Bitmap.createBitmap(whole, 0, (whole.getHeight() - height) / 2, whole.getWidth(), height);
+        return Build.VERSION.SDK_INT >= 31 ? cut.asShared() : cut;
     }
 
     void loadPicture(String address, Consumer<Bitmap> done) {

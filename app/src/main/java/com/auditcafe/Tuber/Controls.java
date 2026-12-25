@@ -23,6 +23,9 @@ final class Controls {
     private final Playback playback;
     private final MediaSession session;
     private List<Object> described;   // what the metadata says at present
+    private List<Object> told;        // and the state, apart from the position
+    private long toldPosition;
+    private long toldTime;
 
     private final BroadcastReceiver unplugged = new BroadcastReceiver() {
         @Override
@@ -71,6 +74,14 @@ final class Controls {
         if (playback.duration > 0) actions |= PlaybackState.ACTION_SEEK_TO;
         if (playback.canNext) actions |= PlaybackState.ACTION_SKIP_TO_NEXT;
         if (playback.canPrevious) actions |= PlaybackState.ACTION_SKIP_TO_PREVIOUS;
+        // The system draws its controls anew for each of these, and counts the seconds by itself.
+        List<Object> now = Arrays.asList(actions, playback.playing, playback.rate);
+        long expected = toldPosition
+                + (playback.playing ? (long) ((playback.positionTime - toldTime) * playback.rate) : 0);
+        if (now.equals(told) && Math.abs(playback.positionMs - expected) < 500) return;
+        told = now;
+        toldPosition = playback.positionMs;
+        toldTime = playback.positionTime;
         session.setPlaybackState(new PlaybackState.Builder()
                 .setActions(actions)
                 .setState(playback.playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
@@ -80,7 +91,8 @@ final class Controls {
     }
 
     private void describe() {
-        List<Object> now = Arrays.asList(title(), playback.artist, playback.artwork, playback.duration);
+        List<Object> now = Arrays.asList(title(), playback.artist, playback.artwork,
+                Math.round(playback.duration));   // it changes by fractions while a video loads
         if (now.equals(described)) return;
         described = now;
         MediaMetadata.Builder metadata = new MediaMetadata.Builder()
