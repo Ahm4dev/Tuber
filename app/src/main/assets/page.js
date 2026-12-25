@@ -305,7 +305,6 @@ if (window.top === window && !window.tuberOpen) {
 
   const DETAILS = "ytm-slim-video-metadata-section-renderer";
   const TITLE = "ytm-slim-video-information-renderer";   // with the line under it; opens the description
-  const NAME = "ytm-video-description-header-renderer :is(.header-title, h1, h2)";   // the title again, in there
   const PROBLEM = ".player-error-overlay";   // says why there is no video
 
   // Opens an address within this page, without loading the page again if that is possible.
@@ -638,9 +637,10 @@ if (window.top === window && !window.tuberOpen) {
   };
 
   // ---- Comments and the description of a video are part of the page ----
-  // The site lays them over the page, which has to wait beneath. Here such a sheet lies in the page, right under the
-  // title and the buttons, and scrolls along with it. The videos below move down for the description and make way for
-  // the comments. The style sheet has the rest, by the marks that are set here.
+  // The site lays them over the page, which has to wait beneath. Here such a sheet lies in the page and scrolls along
+  // with it: the comments right under the title and the buttons, in place of the videos below; the description right
+  // under the picture, over all of the page, as in YouTube's own app. It begins with the title, which is thus never
+  // there twice. The style sheet has the rest, by the marks that are set here.
   let inPage = null;
   let showTitle = () => {};
   if (ROLE === "watch") {
@@ -670,12 +670,14 @@ if (window.top === window && !window.tuberOpen) {
       const set = ({ style }, name, length) => {
         if (style.getPropertyValue(name) !== `${length}px`) style.setProperty(name, `${length}px`);
       };
-      const at = topOf(above) + above.offsetHeight - room(above) - topOf(inPage.offsetParent);
+      const about = kindOfSheet(inPage) === "tuber-about";
+      const own = above.offsetHeight - room(above);
+      const at = topOf(above) + (about ? 0 : own) - topOf(inPage.offsetParent);
       const covered = document.querySelector("#player-container-id")?.offsetHeight || 0;
       const height = inPage.offsetHeight;
       set(inPage, "--tuber-at", at);
       set(inPage, "--tuber-player", covered);
-      set(above, "--tuber-room", height);
+      set(above, "--tuber-room", about ? Math.max(0, height - own) : height);
     };
     const sizes = new ResizeObserver(fit);
 
@@ -684,11 +686,10 @@ if (window.top === window && !window.tuberOpen) {
       before = last;
       sheet.setAttribute("tuber-here", "moving");
       classes().add("tuber-inline", kindOfSheet(sheet));
-      const arrow = document.querySelector(`${TITLE} .slim-video-information-show-more`);
-      classes().toggle("tuber-arrow", !!arrow && visible(arrow));
-      showTitle();
+      sheet.style.setProperty("--tuber-page", getComputedStyle(document.documentElement).backgroundColor);
       fit();
-      if (Math.abs(scrollY - before) > 1) scrollTo(0, before);   // the site stops the page by taking it out of place
+      const to = kindOfSheet(sheet) === "tuber-about" ? 0 : before;
+      if (Math.abs(scrollY - to) > 1) scrollTo(0, to);   // the site stops the page by taking it out of place
       for (const part of [sheet, document.querySelector(DETAILS), document.querySelector("#player-container-id")]) {
         if (part) sizes.observe(part);
       }
@@ -706,12 +707,13 @@ if (window.top === window && !window.tuberOpen) {
       const height = sheet.offsetHeight;
       const covered = document.querySelector("#player-container-id")?.offsetHeight || 0;
       // Whoever has gone on to the videos below keeps them in sight; else it goes back to where it was.
-      last = scrollY + covered > topOf(sheet) + height ? scrollY - height : Math.min(scrollY, before);
+      last = kindOfSheet(sheet) === "tuber-about" ? before
+        : scrollY + covered > topOf(sheet) + height ? scrollY - height : Math.min(scrollY, before);
       inPage = null;
       clearTimeout(settle);
       sizes.disconnect();
       sheet.removeAttribute("tuber-here");
-      classes().remove(...Object.keys(KINDS), "tuber-titled", "tuber-untitled", "tuber-arrow");
+      classes().remove(...Object.keys(KINDS));
       if (unfit.has(sheet) || !sheet.isConnected || !visible(sheet)) return arrive();
       going.set(sheet, openness(sheet));   // the site lets it glide away first; it is not to be seen any more
       sheet.setAttribute("tuber-gone", "");
@@ -769,21 +771,18 @@ if (window.top === window && !window.tuberOpen) {
     addEventListener("touchmove", (event) => {
       if (inPage?.contains(event.target)) event.stopPropagation();
     }, { capture: true, passive: true });
-    // What unfolds the description folds it up again. And as the site knows only one sheet at a time, with the page
+    // As the site knows only one sheet at a time, with the page
     // out of reach beneath, what opens another one has to wait until this one has gone.
     addEventListener("click", (event) => {
       if (!event.isTrusted || !inPage || inPage.contains(event.target) || event.target.closest("a")) return;
-      const about = event.target.closest(TITLE);
-      if (!about && !event.target.closest('[section-identifier="comments-entry-point"], yt-video-metadata-carousel-view-model')) return;
+      if (!event.target.closest(TITLE) && !event.target.closest('[section-identifier="comments-entry-point"], yt-video-metadata-carousel-view-model')) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      afterwards = about && kindOfSheet(inPage) === "tuber-about" ? null : event.target;
+      afterwards = event.target;
       inPage.querySelector(CLOSE)?.click();
     }, true);
 
-    // The site cuts the title off after one line, on right-to-left pages even at its beginning. Here it has two, and
-    // all of them with the description, which then need not repeat it. Should there be no room for that, the one of
-    // the description takes its place: the name is never there twice.
+    // The site cuts the title off after one line, on right-to-left pages even at its beginning. Here it has two.
     let titled = null;
     const unmark = () => {
       for (const part of document.querySelectorAll("[tuber-title]")) part.removeAttribute("tuber-title");
@@ -803,28 +802,22 @@ if (window.top === window && !window.tuberOpen) {
     };
     showTitle = () => {
       const details = document.querySelector(DETAILS);
-      const texts = [document.title.replace(/ - YouTube$/, "").replace(/^\(\d+\+?\) /, ""), metadata?.title,
-        inPage?.querySelector(NAME)?.textContent].map(plain).filter(Boolean);
+      const texts = [document.title.replace(/ - YouTube$/, "").replace(/^\(\d+\+?\) /, ""), metadata?.title].map(plain).filter(Boolean);
       const says = (part) => texts.includes(plain(part.textContent));
       if (!titled?.isConnected || !says(titled)) {
         unmark();
-        titled?.removeAttribute("tuber-name");
         const parts = [...details?.querySelectorAll("h1, h2, h3, div, span") || []];
         titled = parts.find((part) => says(part) && visible(part))
           || parts.find((part) => /^H/.test(part.tagName) && part.closest(TITLE) && visible(part)) || null;
-        titled?.setAttribute("tuber-name", "");
         titled?.setAttribute("tuber-title", "all");
         for (const part of titled?.querySelectorAll("*") || []) if (says(part)) part.setAttribute("tuber-title", "");
         if (titled && crowded(titled)) unmark();
       }
-      const about = classes().contains("tuber-about") && !!titled;
-      const full = about && titled.scrollWidth <= titled.clientWidth + 2 && titled.scrollHeight <= titled.clientHeight + 4;
-      classes().toggle("tuber-titled", full);
-      classes().toggle("tuber-untitled", about && !full);
     };
   }
 
   // ---- The comments of a Short come up, and the Short with them: it goes on, smaller, in the room above ----
+  let checkField = () => {};
   if (ROLE === "shorts") {
     const GAP = 8;
     let sheet = null;
@@ -832,7 +825,7 @@ if (window.top === window && !window.tuberOpen) {
     let shown = 0;   // how far they are up
     let check = 0;
     let tidy = 0;
-    const move = (part, ms, ease = "ease-out") => {
+    const move = (part, ms, ease = "cubic-bezier(.2, 0, 0, 1)") => {
       shown = part;
       document.documentElement.classList.toggle("tuber-sheet", part > .02);
       if (!stage) return;
@@ -853,7 +846,7 @@ if (window.top === window && !window.tuberOpen) {
         const frame = frameOf(sheet) && getComputedStyle(frameOf(sheet));
         const ms = (parseFloat(frame?.transitionDuration) || 0) * 1000;
         const jump = Math.abs(part - shown) > .5;
-        move(part, ms || (jump ? 250 : 0), ms ? frame.transitionTimingFunction.split(/,(?![^(]*\))/)[0] : undefined);
+        move(part, ms || (jump ? 300 : 0), ms ? frame.transitionTimingFunction.split(/,(?![^(]*\))/)[0] : undefined);
       }
       let turns = 0;
       const compare = () => {   // should the site move it in another way, go by where it is
@@ -884,6 +877,14 @@ if (window.top === window && !window.tuberOpen) {
       if (sheet) follow();
     };
     addEventListener("resize", () => { if (sheet) move(shown, 0); });
+    // The style sheet puts the field for a comment at the lower end. Should that not work out as the site has it,
+    // it goes back to where it was.
+    checkField = () => {
+      const field = sheet?.querySelector("ytm-comment-simplebox-renderer");
+      if (!field?.offsetHeight || shown < 1 || moves(sheet) || sheet.hasAttribute("tuber-high")) return;
+      const end = (frameOf(sheet) || sheet).getBoundingClientRect().bottom;
+      if (Math.abs(field.getBoundingClientRect().bottom - end) > 6) sheet.setAttribute("tuber-high", "");
+    };
   }
 
   // ---- GIFs in comments ----
@@ -1456,7 +1457,7 @@ if (window.top === window && !window.tuberOpen) {
     const check = () => {
       busy = false;
       closeInvitation();
-      if (ROLE === "lists") { tellShown(); invite(); } else { watchSheets(); showGifs(); }
+      if (ROLE === "lists") { tellShown(); invite(); } else { watchSheets(); showGifs(); checkField(); }
       if (ROLE !== "watch") return;
       showTitle();
       const area = document.querySelector("#player-container-id");

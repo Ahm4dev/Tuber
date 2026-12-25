@@ -218,11 +218,59 @@ ytm-comment-replies-renderer ytm-continuation-item-renderer button {
   height: 100% !important; max-height: none !important; background-image: none !important;
 }
 .page-shorts ytm-engagement-panel .engagement-panel-section-list-background { background: none !important; }
-.page-shorts ytm-engagement-panel .engagement-panel-container { border-radius: 18px 18px 0 0 !important; }
+.page-shorts ytm-engagement-panel .engagement-panel-container { border-radius: 20px 20px 0 0 !important; }
 .page-shorts ytm-engagement-panel ytw-scrim { background: none !important; bottom: 0 !important; }
 .page-shorts :is(.touch-controls, ytm-mobile-topbar-renderer, yt-top-bar-view-model) { transition: opacity .15s; }
 html.tuber-sheet :is(.touch-controls, ytm-mobile-topbar-renderer, yt-top-bar-view-model) { opacity: 0 !important; pointer-events: none !important; }
 html.tuber-sheet .page-shorts #player-container-id { overflow: hidden !important; border-radius: 40px; }
+
+/* Always dark, as all around them is, whatever the look of the site. */
+.page-shorts ytm-engagement-panel {
+  color-scheme: dark; color: #f1f1f1 !important;
+  --yt-spec-text-primary: #f1f1f1; --yt-spec-text-secondary: #aaa; --yt-spec-text-disabled: #717171; --yt-spec-text-primary-inverse: #0f0f0f;
+  --yt-spec-base-background: #1c1c1e; --yt-spec-raised-background: #1c1c1e; --yt-spec-menu-background: #2a2a2d;
+  --yt-spec-general-background-a: #1c1c1e; --yt-spec-general-background-b: #1c1c1e; --yt-spec-general-background-c: #1c1c1e;
+  --yt-spec-brand-background-solid: #1c1c1e; --yt-spec-brand-background-primary: #1c1c1e; --yt-spec-inverted-background: #f1f1f1;
+  --yt-spec-additive-background: rgba(255, 255, 255, .1); --yt-spec-badge-chip-background: rgba(255, 255, 255, .1);
+  --yt-spec-button-chip-background-hover: rgba(255, 255, 255, .2); --yt-spec-10-percent-layer: rgba(255, 255, 255, .1);
+  --yt-spec-outline: rgba(255, 255, 255, .2); --yt-spec-icon-inactive: #f1f1f1; --yt-spec-icon-active-other: #f1f1f1;
+  --yt-spec-call-to-action: #3ea6ff; --yt-spec-themed-blue: #3ea6ff; --yt-spec-touch-response: #fff;
+  --yt-sys-color-baseline--text-primary: #f1f1f1; --yt-sys-color-baseline--text-secondary: #aaa; --yt-sys-color-baseline--text-primary-inverse: #0f0f0f;
+  --yt-sys-color-baseline--base-background: #1c1c1e; --yt-sys-color-baseline--raised-background: #1c1c1e; --yt-sys-color-baseline--menu-background: #2a2a2d;
+  --yt-sys-color-baseline--additive-background: rgba(255, 255, 255, .1); --yt-sys-color-baseline--inverted-background: #f1f1f1;
+  --yt-sys-color-baseline--outline: rgba(255, 255, 255, .2); --yt-sys-color-baseline--call-to-action: #3ea6ff;
+}
+.page-shorts ytm-engagement-panel .engagement-panel-container { background: #1c1c1e !important; }
+.page-shorts ytm-engagement-panel .engagement-panel-container :not(button, button *, img, svg, svg *, ytm-profile-icon *, yt-touch-feedback-shape *,
+  .engagement-panel-drag-line, .tuber-gif, .YtmCommentSimpleboxRendererInput, .ytmCommentSimpleboxRendererInput, ytm-comment-simplebox-renderer) {
+  background-color: transparent !important;
+}
+.page-shorts ytm-engagement-panel .engagement-panel-container :not(a, a *, button, button *, svg *, [tuber-gif] *) { color: #f1f1f1 !important; }
+.page-shorts ytm-engagement-panel :is(a, a *):not(button *) { color: #3ea6ff !important; }
+.page-shorts ytm-engagement-panel :is(.YtmCommentRendererHeader, .ytmCommentRendererHeader, .YtmCommentRendererIconContainer) :is(a, a *) { color: #f1f1f1 !important; }
+.page-shorts ytm-engagement-panel :is(.YtmCommentSimpleboxRendererPlaceholder, .ytmCommentSimpleboxRendererPlaceholder) { color: #aaa !important; }
+.page-shorts ytm-engagement-panel button:not(.ytSpecButtonShapeNextFilled, .ytSpecButtonShapeNextCallToAction, [aria-selected="true"], [aria-pressed="true"],
+  ytm-comment-replies-renderer button, chip-shape button, ytm-chip-cloud-chip-renderer button) { color: #f1f1f1 !important; }
+.page-shorts ytm-engagement-panel .ytSpecButtonShapeNextMono.ytSpecButtonShapeNextTonal { background-color: rgba(255, 255, 255, .1) !important; }
+.page-shorts ytm-engagement-panel .engagement-panel-drag-line { background: #fff !important; opacity: .28 !important; width: 36px !important; }
+/* The field for a comment stays at the lower end, small, while the comments pass behind it. */
+.page-shorts ytm-engagement-panel[tuber-here]:not([tuber-high]) ytm-comment-simplebox-renderer {
+  position: fixed !important; left: 0 !important; right: 0 !important; bottom: 0 !important; top: auto !important; z-index: 3 !important;
+  display: block !important; margin: 0 !important; background: #1c1c1e !important; box-shadow: 0 -.5px 0 rgba(255, 255, 255, .14);
+}
+.page-shorts ytm-engagement-panel :is(.YtmCommentSimpleboxRendererHost, .ytmCommentSimpleboxRendererHost) { padding: 7px 14px !important; gap: 10px !important; }
+.page-shorts ytm-engagement-panel ytm-comment-simplebox-renderer ytm-profile-icon { width: 26px !important; height: 26px !important; }
+.page-shorts ytm-engagement-panel :is(.YtmCommentSimpleboxRendererInput, .ytmCommentSimpleboxRendererInput) {
+  min-height: 32px !important; padding: 0 14px !important; border-radius: 16px !important; font-size: 13px !important; background: rgba(255, 255, 255, .1) !important;
+}
+.page-shorts ytm-engagement-panel[tuber-here]:not([tuber-high]):has(ytm-comment-simplebox-renderer) .engagement-panel-content-wrapper { padding-bottom: 50px !important; }
+/* Soft to the touch: nothing but the comments moves with the finger, and those out of sight cost nothing. */
+.page-shorts ytm-engagement-panel .engagement-panel-content-wrapper {
+  overscroll-behavior: contain; scrollbar-width: none; -webkit-mask-image: none !important; mask-image: none !important;
+}
+.page-shorts ytm-engagement-panel .engagement-panel-container { transition-timing-function: cubic-bezier(.2, 0, 0, 1) !important; will-change: transform; }
+.page-shorts ytm-engagement-panel ytm-comment-thread-renderer { content-visibility: auto; contain-intrinsic-size: auto 96px; }
+.page-shorts ytm-engagement-panel :is(.YtmCommentRendererHost, .ytmCommentRendererHost) { padding-block: 9px 3px !important; }
 
 /* ---- Comments and the description of a video, in the page itself, see page.js ---- */
 html.tuber-inline, html.tuber-inline body { position: static !important; height: auto !important; overflow: visible !important; }
@@ -251,30 +299,33 @@ html:is(.tuber-comments, .tuber-about) ytm-slim-video-metadata-section-renderer 
   /* As a border, what the site paints behind the title does not grow with it. */
   border-bottom: var(--tuber-room) solid transparent !important; background-clip: padding-box !important;
 }
-/* The comments take the place of the box that opened them and of all that follows; there is no end to them. */
-html.tuber-comments ytm-slim-video-metadata-section-renderer ~ *,
-html.tuber-comments .related-chips-slot-wrapper ~ *,
-html.tuber-comments ytm-watch [section-identifier="comments-entry-point"],
-html.tuber-comments ytm-watch [section-identifier="related-items"] { display: none !important; }
-html.tuber-comments ytm-engagement-panel[tuber-here] { min-height: calc(100vh - var(--tuber-player)) !important; }
+/* They take the place of the box that opened the comments and of all that follows; there is no end to those. */
+html:is(.tuber-comments, .tuber-about) :is(ytm-slim-video-metadata-section-renderer, .related-chips-slot-wrapper) ~ *,
+html:is(.tuber-comments, .tuber-about) ytm-watch :is([section-identifier="comments-entry-point"],
+  [section-identifier="related-items"]) { display: none !important; }
+html:is(.tuber-comments, .tuber-about) ytm-engagement-panel[tuber-here] { min-height: calc(100vh - var(--tuber-player)) !important; }
 /* Their heading stays under the picture while they pass, a little beneath its edge: its height is a rounded one. */
-html.tuber-comments ytm-engagement-panel[tuber-here] .engagement-panel-section-list-header-wrapper {
+html:is(.tuber-comments, .tuber-about) ytm-engagement-panel[tuber-here] .engagement-panel-section-list-header-wrapper {
   position: sticky !important; top: calc(var(--tuber-player) - 1px) !important; z-index: 2 !important; padding: 0 !important; background: inherit !important;
 }
 html.tuber-inline ytm-engagement-panel[tuber-here] .engagement-panel-section-list-header { position: static !important; background: none !important; }
 html.tuber-inline ytm-engagement-panel[tuber-here] .engagement-panel-section-list-header-title { display: block !important; opacity: 1 !important; visibility: visible !important; }
 html.tuber-inline ytm-engagement-panel[tuber-here] .engagement-panel-section-list-header > :last-child:not(:first-child) { margin-inline-start: auto; }
-/* The description unfolds under an arrow that turns over, and says only what the page does not say already. */
+/* A small arrow says that there is more. */
 .slim-video-information-show-more::after {
   content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 4px 3px; margin-inline-start: 8px; box-sizing: content-box;
-  border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .2s; vertical-align: middle;
+  border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); vertical-align: middle;
 }
-html.tuber-about .slim-video-information-show-more { font-size: 0 !important; }
-html.tuber-about .slim-video-information-show-more > * { display: none !important; }
-html.tuber-about .slim-video-information-show-more::after { transform: translateY(3px) rotate(225deg); }
-html.tuber-about.tuber-arrow ytm-engagement-panel[tuber-here] .engagement-panel-section-list-header-wrapper { display: none !important; }
-/* It is plain text on the page: no box around it, and none around the words of the channel. */
-html.tuber-about ytm-engagement-panel[tuber-here], html.tuber-about ytm-engagement-panel[tuber-here] :is(
+/* The description lies over all that is under the picture, on the same ground, so that the page seems to turn into it. */
+html.tuber-about ytm-slim-video-metadata-section-renderer > * { opacity: 0 !important; pointer-events: none !important; }
+html.tuber-about ytm-engagement-panel[tuber-here] { background: var(--tuber-page) !important; animation: tuber-up .26s cubic-bezier(.2, 0, 0, 1); }
+@keyframes tuber-up { from { opacity: 0; transform: translateY(56px); } }
+html.tuber-about ytm-engagement-panel[tuber-here] .engagement-panel-section-list-header-wrapper { background: var(--tuber-page) !important; }
+html.tuber-about ytm-video-description-header-renderer :is(.header-title, h1, h2) {
+  font-size: 18px !important; font-weight: 600 !important; line-height: 1.4 !important; unicode-bidi: plaintext;
+}
+/* No box around the words of the channel, nor any other. */
+html.tuber-about ytm-engagement-panel[tuber-here] :is(
   ytm-engagement-panel-section-list-renderer, .engagement-panel-section-list-background, .engagement-panel-container,
   .engagement-panel-content-wrapper, ytm-structured-description-content-renderer, ytm-video-description-header-renderer,
   ytm-expandable-video-description-body-renderer, ytm-expandable-video-description-body-renderer *) {
@@ -285,12 +336,9 @@ html.tuber-about ytm-expandable-video-description-body-renderer * { line-height:
 html.tuber-about ytm-expandable-video-description-body-renderer .expandable-video-description-body-main { padding: 0 !important; }
 html.tuber-about ytm-expandable-video-description-body-renderer :not(a, a *) { color: inherit !important; }
 html.tuber-about ytm-expandable-video-description-body-renderer :is(a, a *) { color: var(--yt-spec-call-to-action, #3b8edb) !important; }
-html.tuber-about ytm-engagement-panel[tuber-here] ytm-structured-description-content-renderer { padding-top: 10px !important; }
-html.tuber-about ytm-video-description-header-renderer .reel-player-header-channel-endpoint,
-html.tuber-titled ytm-video-description-header-renderer :is(.header-title, h1, h2) { display: none !important; }
-html.tuber-untitled:has([tuber-here] ytm-video-description-header-renderer :is(.header-title, h1, h2)) [tuber-name] { display: none !important; }
+html.tuber-about ytm-video-description-header-renderer .reel-player-header-channel-endpoint { display: none !important; }
 
-/* ---- The title of a video: two lines of it, all with the description, see page.js ---- */
+/* ---- The title of a video: two lines of it, see page.js ---- */
 [tuber-title] { white-space: normal !important; -webkit-mask-image: none !important; mask-image: none !important; unicode-bidi: plaintext; }
 [tuber-title]::before, [tuber-title]::after { display: none !important; }
 [tuber-title=""] { display: inline !important; }
@@ -299,7 +347,6 @@ html.tuber-untitled:has([tuber-here] ytm-video-description-header-renderer :is(.
   height: auto !important; max-height: none !important; overflow: hidden !important; text-align: left;
 }
 [dir="rtl"] [tuber-title="all"] { text-align: right; }
-html.tuber-about [tuber-title="all"] { -webkit-line-clamp: none !important; }
 
 /* ---- The library before signing in: the site paints a pale band and a cut-off block ---- */
 ytm-sign-in-promo-with-background-renderer, ytm-sign-in-promo-with-background-renderer :is(ytm-promo, .sign-in-header) {

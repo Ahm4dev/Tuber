@@ -113,16 +113,38 @@ final class Links {
         return "f6=" + Long.toHexString(flags) + others;
     }
 
+    static final int LOOK_OF_PHONE = 0;
+    static final int LOOK_DARK = 1;
+    static final int LOOK_LIGHT = 2;
+    private static final long CHOSEN_DARK = 0x400;
+    private static final long CHOSEN_LIGHT = 0x80000;
+
+    /** The look that is chosen in those settings, here or in the site's own menu. */
+    static int look(String cookies) {
+        long flags = flags(cookies);
+        return (flags & CHOSEN_LIGHT) != 0 ? LOOK_LIGHT : (flags & CHOSEN_DARK) != 0 ? LOOK_DARK : LOOK_OF_PHONE;
+    }
+
+    /** The settings with another look, see {@link #settings(String, boolean)}. */
+    static String settings(String cookies, boolean night, int look) {
+        String value = settings(cookies, night);
+        long flags = flags("PREF=" + value) & ~(CHOSEN_DARK | CHOSEN_LIGHT)
+                | (look == LOOK_DARK ? CHOSEN_DARK : look == LOOK_LIGHT ? CHOSEN_LIGHT : 0);
+        return value.replaceFirst("^f6=[0-9a-f]+", "f6=" + Long.toHexString(flags));
+    }
+
+    private static long flags(String cookies) {
+        Matcher found = SETTINGS.matcher(cookies == null ? "" : cookies);
+        for (String part : found.find() ? found.group(1).split("&") : new String[0]) {
+            if (part.matches("f6=[0-9a-fA-F]{1,15}")) return Long.parseLong(part.substring(3), 16);
+        }
+        return 0;
+    }
+
     /** Whether those settings say so already. */
     static boolean knowsLook(String cookies, boolean night) {
         Matcher found = SETTINGS.matcher(cookies == null ? "" : cookies);
-        if (!found.find()) return false;
-        for (String part : found.group(1).split("&")) {
-            if (part.matches("f6=[0-9a-fA-F]{1,15}")) {
-                return (Long.parseLong(part.substring(3), 16) & DARK_PHONE) != 0 == night;
-            }
-        }
-        return !night;
+        return found.find() && (flags(cookies) & DARK_PHONE) != 0 == night;
     }
 
     /** Unwraps youtube.com/redirect?q=..., the form links in descriptions take. */

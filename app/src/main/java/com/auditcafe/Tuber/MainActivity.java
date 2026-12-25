@@ -244,10 +244,54 @@ public class MainActivity extends Activity {
         CookieManager cookies = CookieManager.getInstance();
         String known = cookies.getCookie(Links.HOME);
         if (Links.knowsLook(known, night())) return false;
-        cookies.setCookie(Links.HOME, "PREF=" + Links.settings(known, night())
-                + "; Domain=.youtube.com; Path=/; Secure; Max-Age=31536000");
-        cookies.flush();   // or it is lost should the app be closed within the next half minute
+        setSettings(Links.settings(known, night()));
         return true;
+    }
+
+    private static void setSettings(String settings) {
+        CookieManager cookies = CookieManager.getInstance();
+        cookies.setCookie(Links.HOME, "PREF=" + settings + "; Domain=.youtube.com; Path=/; Secure; Max-Age=31536000");
+        cookies.flush();   // or it is lost should the app be closed within the next half minute
+    }
+
+    private int look() {
+        return Links.look(CookieManager.getInstance().getCookie(Links.HOME));
+    }
+
+    private static String lookName(android.content.Context context, int look) {
+        return context.getString(look == Links.LOOK_DARK ? R.string.dark_on
+                : look == Links.LOOK_LIGHT ? R.string.dark_off : R.string.dark_phone);
+    }
+
+    private void chooseLook() {
+        Sheet sheet = new Sheet(this, palette).heading(R.string.dark);
+        int now = look();
+        for (int look : new int[] {Links.LOOK_DARK, Links.LOOK_LIGHT, Links.LOOK_OF_PHONE}) {
+            sheet.choice(lookName(this, look), look == now, () -> { if (look != now) setLook(look); });
+        }
+        sheet.show();
+    }
+
+    /** The site keeps it, as its own menu sets it too. The app follows at once, the pages as they are loaded anew. */
+    private void setLook(int look) {
+        setSettings(Links.settings(CookieManager.getInstance().getCookie(Links.HOME), night(), look));
+        boolean dark = look == Links.LOOK_DARK || look == Links.LOOK_OF_PHONE && night();
+        int color = dark ? 0xFF0F0F0F : 0xFFFFFFFF;
+        app.prefs().edit().putInt("page_day", look == Links.LOOK_OF_PHONE ? 0xFFFFFFFF : color)
+                .putInt("page_night", look == Links.LOOK_OF_PHONE ? 0xFF0F0F0F : color).apply();
+        lookChosen = look != Links.LOOK_OF_PHONE;
+        for (PageView page : pages()) {
+            if (page == shorts) continue;   // always dark
+            page.color = color;
+            page.setBackgroundColor(color);
+            page.stale = true;
+        }
+        chooseSplash();
+        update();
+        renewLists.run();
+        String video = player.state() == PlayerLayout.State.OPEN ? place() : null;
+        if (video != null) go(Uri.parse(video), null);   // goes on where it was
+        prepareSoon(3000);
     }
 
     // ---- Coming back after Android has closed the app, or its pages, to have the memory ----
@@ -1319,6 +1363,7 @@ public class MainActivity extends Activity {
                 .action(R.drawable.row_quality, R.string.video_quality, qualityName(videoQuality()), this::chooseVideoQuality)
                 .action(R.drawable.nav_shorts, R.string.shorts_quality, qualityName(shortsQuality()), this::chooseShortsQuality)
                 .action(R.drawable.row_speed, R.string.speed, speedName(speed()), this::chooseSpeed)
+                .action(R.drawable.row_dark, R.string.dark, lookName(this, look()), this::chooseLook)
                 .toggle(R.drawable.row_repeat, R.string.repeat, true, repeat(), () -> {
                     app.prefs().edit().putBoolean("repeat", !repeat()).apply();
                     tellWatch("window.tuberRepeat?.(" + repeat() + ")");
