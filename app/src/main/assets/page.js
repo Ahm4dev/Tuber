@@ -886,6 +886,211 @@ if (window.top === window && !window.tuberOpen) {
     addEventListener("resize", () => { if (sheet) move(shown, 0); });
   }
 
+  // ---- GIFs in comments ----
+  // The site for phones says "GIFs are not supported on this device" in their place. Where the picture is comes along
+  // with the comments, or else with the same comments as the site for computers gets them.
+  let showGifs = () => {};
+  if (ROLE !== "lists") {
+    const HOLDER = "commentImageAttachmentViewModel";
+    const COMMENT = "ytm-comment-renderer, ytm-comment-view-model, ytm-comment-thread-renderer";
+    const PICTURE = /^https:\/\/([\w-]+\.)*(ytimg|ggpht|googleusercontent)\.com\//;
+    const excuses = new Set(["GIFs are not supported on this device"]);   // it is in the language of the site
+    const gifs = new Map();   // by the comment, or else by the address
+    const asked = new Set();
+    const plain = (text) => String(text || "").normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();
+    const textOf = (it) => typeof it === "string" ? it : it?.content?.content || it?.content || it?.simpleText
+      || it?.runs?.map((run) => run.text || "").join("") || "";
+
+    // Answers whether a picture is still missing.
+    const learn = (answer) => {
+      const said = new Map();
+      const found = [];
+      const walk = (it, id) => {
+        if (!it || typeof it !== "object") return;
+        const props = it.properties || it;
+        if (typeof props.commentId === "string") {
+          id = props.commentId;
+          const by = textOf(it.author?.displayName || it.authorText);
+          if (by) said.set(id, { by: plain(by), text: plain(textOf(props.content || it.contentText)) });
+        }
+        if (it[HOLDER]) found.push([it[HOLDER], id]);
+        for (const key in it) walk(it[key], id);
+      };
+      walk(answer, "");
+      let missing = false;
+      for (const [it, near] of found) {
+        const excuse = textOf(it.unsupportedText).trim();
+        if (excuse) excuses.add(excuse);
+        const url = it.image?.sources?.find((source) => PICTURE.test(source?.url))?.url;
+        if (!url) { missing = true; continue; }
+        const id = near || /\/c_exp\/([^/?]+)\//.exec(url)?.[1] || url;
+        gifs.set(id, { url, width: it.width || 0, height: it.height || 0, ...said.get(id) });
+        if (gifs.size > 300) gifs.delete(gifs.keys().next().value);
+      }
+      return missing;
+    };
+    const parse = (text) => { try { return JSON.parse(text); } catch { return null; } };
+    const hear = (text, sent) => {
+      if (!text.includes(HOLDER)) return;
+      const missing = learn(parse(text));
+      showGifs();
+      const { continuation, context } = missing && typeof sent === "string" && parse(sent) || {};
+      if (!continuation || asked.has(continuation)) return;
+      asked.add(continuation);
+      const { hl, gl } = context?.client || {};
+      siteFetch.call(window, "/youtubei/v1/next?prettyPrint=false", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ continuation, context: { client: { clientName: "WEB", clientVersion: "2.20261217.11.00", hl, gl } } }),
+      }).then((answer) => answer.text()).then((more) => { learn(parse(more)); showGifs(); }).catch(() => {});
+    };
+    const mine = (address) => /\/youtubei\/v1\/(next|browse|get_panel|reel\/)/.test(address);
+    const siteFetch = window.fetch;
+    window.fetch = function (input, init) {
+      const answer = siteFetch.apply(this, arguments);
+      const address = String(input?.url || input);
+      if (mine(address)) {
+        // Read before the site does, as it can be read only once.
+        const sent = init?.body ?? (input instanceof Request && !input.bodyUsed ? input.clone().text() : "");
+        answer.then((it) => it.clone().text()).then(async (text) => hear(text, await sent)).catch(() => {});
+      }
+      return answer;
+    };
+    const { open, send } = XMLHttpRequest.prototype;
+    XMLHttpRequest.prototype.open = function (method, address) {
+      this.tuberMine = mine(String(address));
+      return open.apply(this, arguments);
+    };
+    XMLHttpRequest.prototype.send = function (body) {
+      if (this.tuberMine) this.addEventListener("load", () => {
+        if (!this.responseType || this.responseType === "text") hear(this.responseText, body);
+        else if (this.responseType === "json") hear(JSON.stringify(this.response) || "", body);
+      }, { once: true });
+      return send.apply(this, arguments);
+    };
+
+    const gifOf = (part) => {
+      const comment = part.closest(COMMENT);
+      if (!comment) return null;
+      const id = /[?&]lc=([\w.-]+)/.exec(comment.querySelector('a[href*="lc="]')?.getAttribute("href") || "")?.[1];
+      if (gifs.has(id)) return gifs.get(id);
+      const all = plain(comment.textContent);
+      const taken = new Set([...document.querySelectorAll(".tuber-gif")].filter((one) => !part.contains(one)).map((one) => one.src));
+      return [...gifs.values()].filter((gif) => gif.by && all.includes(gif.by) && all.includes((gif.text || "").slice(0, 40)))
+        .sort((a, b) => taken.has(a.url) - taken.has(b.url) || (b.text || "").length - (a.text || "").length)[0] || null;
+    };
+    showGifs = () => {
+      const now = new Set();
+      for (const excuse of excuses) {
+        if (excuse.includes('"')) continue;
+        const all = document.evaluate(`//ytm-engagement-panel//text()[normalize-space(.)="${excuse}"]`, document, null,
+          XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+        for (let i = 0; i < all.snapshotLength; i++) now.add(all.snapshotItem(i).parentElement);
+      }
+      // The site uses its parts again for other comments.
+      for (const part of document.querySelectorAll("[tuber-gif]")) {
+        if (now.has(part)) continue;
+        part.removeAttribute("tuber-gif");
+        part.querySelector(".tuber-gif")?.remove();
+      }
+      for (const part of now) {
+        part.setAttribute("tuber-gif", "");   // hides the words, also when there is no picture
+        const gif = gifOf(part);
+        let image = part.querySelector(".tuber-gif");
+        if (!gif || image?.src === gif.url) continue;
+        image?.remove();
+        image = document.createElement("img");
+        image.className = "tuber-gif";
+        image.alt = "GIF";
+        image.loading = "lazy";
+        if (gif.width && gif.height) {
+          // At its own size, but no wider or taller than what fits beside the words.
+          const width = Math.min(gif.width, 240, 240 * gif.width / gif.height);
+          image.style.cssText = `width:${Math.round(width)}px;aspect-ratio:${gif.width}/${gif.height}`;
+        }
+        image.addEventListener("error", () => { image.style.display = "none"; }, { once: true });
+        image.src = gif.url;
+        part.append(image);
+      }
+    };
+  }
+
+  // ---- Subtitles of a Short stand right above the name ----
+  if (ROLE === "shorts") {
+    const set = () => {
+      const box = shortsPlayer()?.querySelector(".ytp-caption-window-container");
+      if (!box?.childElementCount) return;
+      const words = shortsVideo()?.closest("shorts-video")?.querySelector("yt-reel-metapanel-view-model")
+        || document.querySelector("yt-reel-metapanel-view-model");
+      const area = shortsPlayer().getBoundingClientRect();
+      const small = document.documentElement.classList.contains("tuber-sheet");   // then the name is not there
+      const top = words?.getBoundingClientRect().top;
+      const rise = small || !words?.offsetHeight ? 24 : Math.max(24, Math.round(area.bottom - top + 12));
+      // Not while the next Short slides in, nor above the middle, however long the text is.
+      if (rise > area.height * .6) return;
+      if (box.style.getPropertyValue("--tuber-rise") !== `${rise}px`) box.style.setProperty("--tuber-rise", `${rise}px`);
+    };
+    document.addEventListener("timeupdate", set, true);
+    document.addEventListener("playing", set, true);
+  }
+
+  // ---- The picture of a video is fetched while the finger is still on it ----
+  if (ROLE !== "shorts") {
+    let resting = 0;
+    addEventListener("touchstart", (event) => {
+      clearTimeout(resting);
+      const link = event.touches.length === 1 && event.target.closest?.('a[href*="/watch?"]');
+      if (link) resting = later(30, () => post({ touched: idOf(new URL(link.href)) }));
+    }, { capture: true, passive: true });
+    addEventListener("touchmove", () => clearTimeout(resting), { capture: true, passive: true });
+  }
+
+  // ---- A long press on a video opens its menu, as in any app ----
+  if (ROLE !== "shorts") {
+    const CARD = "ytm-video-with-context-renderer, yt-lockup-view-model, ytm-compact-video-renderer, ytm-shorts-lockup-view-model";
+    const MENU = ".media-item-menu button, .ytLockupMetadataViewModelMenuButton button, ytm-menu-renderer button, .shortsLockupViewModelHostOutsideMetadataMenu button, .shortsLockupViewModelHostInlineMetadataMenu button";
+    let press = null;
+    let held = false;   // until the finger is gone, which Android does not always tell; at the latest with the next one
+    addEventListener("touchend", (event) => {
+      if (!held) return;
+      held = false;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, { capture: true, passive: false });
+    const end = () => { clearTimeout(press?.timer); press = null; };
+    addEventListener("touchstart", (event) => {
+      end();
+      held = false;
+      const card = event.touches.length === 1 && event.target.closest?.(CARD);
+      const menu = card && !event.target.closest("button") && card.querySelector(MENU);
+      if (!menu) return;
+      const { clientX: x, clientY: y } = event.touches[0];
+      press = { x, y };
+      // Counted in small steps: while the page is busy it does not hear that the finger has gone, and a tap
+      // would be taken for a long press.
+      let steps = 8;
+      const step = () => {
+        const due = performance.now() + 60;
+        press.timer = later(60, () => {
+          if (performance.now() - due < 40) steps--;
+          if (steps > 0) { step(); return; }
+          press = null;
+          // Letting go afterwards is not a tap on the video, nor on the menu that has come up under the finger.
+          held = true;
+          post({ held: true });
+          menu.click();
+        });
+      };
+      step();
+    }, { capture: true, passive: true });
+    addEventListener("touchmove", (event) => {
+      const touch = event.touches[0];
+      if (press && Math.hypot(touch.clientX - press.x, touch.clientY - press.y) > 10) end();
+    }, { capture: true, passive: true });
+    for (const type of ["touchend", "touchcancel", "scroll"]) addEventListener(type, end, { capture: true, passive: true });
+    // The browser's own idea of a long press on a link.
+    addEventListener("contextmenu", (event) => { if (event.target.closest?.(CARD)) event.preventDefault(); }, true);
+  }
+
   // ---- The app's back button. Answers true if there was something to close inside the page. ----
   window.tuberBack = () => {
     if (location.hash.length > 1) { history.back(); return true; }
@@ -1094,7 +1299,11 @@ if (window.top === window && !window.tuberOpen) {
     shown = true;
     // Those would use the same thread, so not before this page has drawn itself and has time to spare.
     const idle = window.requestIdleCallback || ((work) => later(300, work));
-    requestAnimationFrame(() => idle(() => post({ shown }), { timeout: 5000 }));
+    // To be seen, though, it need not be done: it shows as soon as it is drawn.
+    requestAnimationFrame(() => {
+      later(0, () => post({ drawn: true }));
+      idle(() => post({ shown }), { timeout: 5000 });
+    });
   };
 
   // ---- The app's navigation bar ----
@@ -1247,7 +1456,7 @@ if (window.top === window && !window.tuberOpen) {
     const check = () => {
       busy = false;
       closeInvitation();
-      if (ROLE === "lists") { tellShown(); invite(); } else watchSheets();
+      if (ROLE === "lists") { tellShown(); invite(); } else { watchSheets(); showGifs(); }
       if (ROLE !== "watch") return;
       showTitle();
       const area = document.querySelector("#player-container-id");

@@ -15,11 +15,15 @@ ytm-app { padding-bottom: 0 !important; }
 html.tuber-hold { background-image: linear-gradient(#0f0f0f, #0f0f0f) !important; }
 html.tuber-hold body { visibility: hidden !important; }
 
-/* Immediate feedback under the finger. */
-ytm-rich-item-renderer:active, ytm-video-with-context-renderer:active,
-ytm-compact-video-renderer:active, yt-lockup-view-model:active {
-  opacity: .72; transition: opacity .08s;
+/* Immediate feedback under the finger: a card gives way a little, and comes back when it is let go. */
+:is(ytm-video-with-context-renderer, ytm-compact-video-renderer, yt-lockup-view-model, ytm-shorts-lockup-view-model) {
+  transition: transform .22s cubic-bezier(.2, 0, 0, 1), opacity .22s;
 }
+:is(ytm-video-with-context-renderer, ytm-compact-video-renderer, yt-lockup-view-model, ytm-shorts-lockup-view-model):active:not(:has(button:active)) {
+  transform: scale(.975); opacity: .85; transition-duration: .1s;
+}
+/* The site's own answer to a tap, a grey sheet beyond the edges of the card. */
+yt-lockup-view-model > div > .ytSpecTouchFeedbackShapeHost, yt-lockup-view-model .ytLockupViewModelHost > yt-touch-feedback-shape { display: none !important; }
 
 /* ---- Text: the phone's own typeface, as in any app ---- */
 body, button, input, h1, h2, h3, h4 { font-family: system-ui, sans-serif !important; }
@@ -37,9 +41,12 @@ yt-list-item-view-model:has(a[href^="intent:"]) { display: none !important; }
 .ytLockupViewModelFullbleed { width: calc(100% - 24px) !important; margin-inline: 12px !important; }
 .ytLockupViewModelFullbleed .ytLockupViewModelMetadata { margin-inline: 0 !important; }
 .ytLockupViewModelVertical .ytLockupMetadataViewModelTitle {
-  font-size: 15.5px !important; font-weight: 600 !important; line-height: 1.42 !important; max-height: 2.84em !important;
+  font-size: 16px !important; font-weight: 500 !important; line-height: 1.375 !important; max-height: 2.75em !important;
 }
-.ytLockupViewModelVertical .ytContentMetadataViewModelHost { font-size: 12.5px !important; line-height: 1.5 !important; }
+.ytLockupViewModelVertical .ytContentMetadataViewModelHost { font-size: 13px !important; line-height: 1.45 !important; margin-top: 3px !important; }
+/* A place for each picture from the start, in a quiet colour, instead of a hole that fills. */
+:is(.ytThumbnailViewModelImage, .media-item-thumbnail-container, ytm-thumbnail-cover, ytm-compact-thumbnail,
+  .shortsLockupViewModelHostThumbnailContainer) { background-color: rgba(128, 128, 128, .16) !important; }
 .ytLockupViewModelVertical yt-thumbnail-view-model { border-radius: 16px !important; }
 ytm-rich-item-renderer:has(> ytm-video-with-context-renderer) { padding-inline: 0 !important; margin-inline: 0 !important; }
 ytm-video-with-context-renderer ytm-media-item { display: block; padding: 0 12px 4px !important; }
@@ -48,11 +55,11 @@ ytm-video-with-context-renderer ytm-media-item { display: block; padding: 0 12px
 :is(ytm-video-with-context-renderer, ytm-compact-radio-renderer, ytm-compact-playlist-renderer) .media-item-details { margin-top: 2px !important; }
 :is(ytm-video-with-context-renderer, ytm-compact-radio-renderer, ytm-compact-playlist-renderer) .media-channel { padding-inline-start: 0 !important; }
 :is(ytm-video-with-context-renderer, ytm-compact-radio-renderer, ytm-compact-playlist-renderer) .media-item-headline {
-  font-size: 15.5px !important; font-weight: 600 !important; line-height: 1.42 !important;
-  max-height: 2.84em !important;
+  font-size: 16px !important; font-weight: 500 !important; line-height: 1.375 !important;
+  max-height: 2.75em !important;
 }
 :is(ytm-video-with-context-renderer, ytm-compact-radio-renderer, ytm-compact-playlist-renderer) ytm-badge-and-byline-renderer {
-  font-size: 12.5px !important; line-height: 1.5 !important; margin-top: 3px !important;
+  font-size: 13px !important; line-height: 1.45 !important; margin-top: 3px !important;
 }
 
 /* The button in front of the row of subjects has corners unlike the others. */
@@ -71,7 +78,22 @@ ytm-item-section-renderer, ytm-shelf-renderer, ytm-rich-section-renderer { borde
 }
 
 /* ---- Length of the video ---- */
-.ytBadgeShapeThumbnailBadge { border-radius: 8px !important; }
+.ytBadgeShapeThumbnailBadge { border-radius: 6px !important; font-weight: 500 !important; }
+
+/* ---- GIFs in comments, see page.js ---- */
+[tuber-gif] { font-size: 0 !important; line-height: 0 !important; }
+.tuber-gif { display: block; max-width: 100%; margin: 8px 0 4px; border-radius: 12px; background: rgba(128, 128, 128, .16); }
+
+/* ---- Subtitles of Shorts: above the name, one below the other, clear of the buttons at the side ---- */
+.page-shorts .ytp-caption-window-container {
+  position: absolute !important; inset: auto 64px var(--tuber-rise, 150px) !important; width: auto !important; height: auto !important;
+  display: flex !important; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px;
+}
+.page-shorts .ytp-caption-window-container > .caption-window {
+  position: relative !important; inset: auto !important; margin: 0 !important; transform: none !important;
+  width: auto !important; max-width: 100% !important; text-align: center !important;
+}
+.page-shorts .caption-window .ytp-caption-segment { white-space: pre-wrap !important; overflow-wrap: anywhere; }
 
 /* ---- Shorts: one dark, uninterrupted stage ---- */
 html:has(body.page-shorts), body.page-shorts { background: #000 !important; }

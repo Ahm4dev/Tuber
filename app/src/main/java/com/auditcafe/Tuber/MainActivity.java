@@ -10,8 +10,10 @@ import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.res.AssetManager;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
+import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Insets;
@@ -29,6 +31,7 @@ import android.util.Log;
 import android.util.Rational;
 import android.view.Display;
 import android.view.KeyEvent;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -64,11 +67,11 @@ import org.json.JSONObject;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.IntConsumer;
 
 /**
@@ -188,9 +191,6 @@ public class MainActivity extends Activity {
         });
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0, this::goBack);
-            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
-            }
         }
 
         noScripts = !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
@@ -203,14 +203,6 @@ public class MainActivity extends Activity {
             }
         });
         setUp(lists, Links.Kind.LIST);
-        // Android 12 and newer show the same mark in the middle of the screen first; go on from there.
-        View mark = cover.findViewById(R.id.cover_mark);
-        mark.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> {
-            int[] at = new int[2];
-            cover.getLocationInWindow(at);
-            view.setTranslationY(root.getHeight() / 2f - at[1] - cover.getHeight() / 2f);
-        });
-        mark.animate().scaleX(1.08f).scaleY(1.08f).setDuration(1600).start();
         root.postDelayed(this::hideCover, 25_000);
         tellLook();
         boolean fresh = state == null;   // or else the window is made anew, and a link was already followed
@@ -249,12 +241,12 @@ public class MainActivity extends Activity {
      * @return whether that was so
      */
     private boolean tellLook() {
-        String now = night() ? "dark" : "light";
-        if (now.equals(app.prefs().getString("look_told", ""))) return false;
         CookieManager cookies = CookieManager.getInstance();
-        cookies.setCookie(Links.HOME, "PREF=" + Links.settings(cookies.getCookie(Links.HOME), night())
+        String known = cookies.getCookie(Links.HOME);
+        if (Links.knowsLook(known, night())) return false;
+        cookies.setCookie(Links.HOME, "PREF=" + Links.settings(known, night())
                 + "; Domain=.youtube.com; Path=/; Secure; Max-Age=31536000");
-        app.prefs().edit().putString("look_told", now).apply();
+        cookies.flush();   // or it is lost should the app be closed within the next half minute
         return true;
     }
 
@@ -358,12 +350,17 @@ public class MainActivity extends Activity {
         for (PageView page : pages()) addScripts(page);
     }
 
-    private static final Map<String, String> ASSETS = new HashMap<>();
+    private static final Map<String, String> ASSETS = new ConcurrentHashMap<>();
 
     private String asset(String name) {
+        return asset(getAssets(), name);
+    }
+
+    /** Also called ahead of time, on another thread. */
+    static String asset(AssetManager assets, String name) {
         return ASSETS.computeIfAbsent(name, key -> {
             try {
-                return Blocker.text(getAssets().open(key));
+                return Blocker.text(assets.open(key));
             } catch (IOException e) {
                 throw new IllegalStateException(e);   // it is part of the app
             }
@@ -575,7 +572,7 @@ public class MainActivity extends Activity {
         player.show("", "", true, 0);
         player.open();
         if (id != null && id.matches("[\\w-]{6,20}")) {
-            playback.loadPicture("https://i.ytimg.com/vi/" + id + "/hqdefault.jpg", picture -> {
+            playback.loadPicture(Playback.pictureOf(id), picture -> {
                 if (id.equals(watching)) player.setThumbnail(picture);
             });
         }
@@ -804,6 +801,8 @@ public class MainActivity extends Activity {
                 sleep(shorts);
                 if (!shorts.waiting) prepareSoon(3000);   // has to be loaded after all
             }
+            if (page == lists && message.has("drawn")) hideCover();
+            if (message.has("touched")) playback.warmPicture(message.getString("touched"));
             if (page == lists && message.has("shown")) {
                 if (page.loading) {   // its pictures may still take a while
                     page.loading = false;
@@ -813,6 +812,7 @@ public class MainActivity extends Activity {
                 hideCover();
             }
             if (message.has("quality")) app.prefs().edit().putInt("video_quality", message.getInt("quality")).apply();
+            if (message.has("held")) page.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
             if (message.has("share")) share(message.getString("share"));
             JSONArray rgb = message.optJSONArray("color");
             if (rgb != null && rgb.length() == 3 && page != shorts) {   // black is right around those
@@ -824,12 +824,25 @@ public class MainActivity extends Activity {
                     if (lookChosen || new Palette(page.color).dark == night()) {
                         app.prefs().edit().putInt(night() ? "page_night" : "page_day", page.color).apply();
                     }
+                    chooseSplash();
                 }
                 update();
             }
         } catch (JSONException e) {
             Log.w("Tuber", "Unreadable message", e);
         }
+    }
+
+    private int splash = -1;
+
+    /** Android's first picture of the app follows the phone, unless a look was chosen on the site. */
+    private void chooseSplash() {
+        if (Build.VERSION.SDK_INT < 31) return;
+        int theme = !lookChosen ? Resources.ID_NULL
+                : new Palette(lists.color).dark ? R.style.SplashDark : R.style.SplashLight;
+        if (theme == splash) return;
+        splash = theme;
+        getSplashScreen().setSplashScreenTheme(theme);   // Android keeps it for the next start
     }
 
     /** Only one page is heard at a time: the one that began last. */
@@ -847,6 +860,19 @@ public class MainActivity extends Activity {
             return;
         }
         playback.report(media, page != shorts);
+    }
+
+    /**
+     * Asks for the notification with the first video, and once only: even where Android knows the answer already,
+     * a window of its own passes over the app each time.
+     */
+    private void askForNotification() {
+        if (Build.VERSION.SDK_INT < 33 || app.prefs().getBoolean("notification_asked", false)
+                || !playback.playing || !playback.lasting || !inFront || fullscreen != null) return;
+        app.prefs().edit().putBoolean("notification_asked", true).apply();
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
+        }
     }
 
     /** Whether what plays is to be heard after the app has been left as well. */
@@ -871,6 +897,7 @@ public class MainActivity extends Activity {
         if (playing != null && playing == watch && playback.isActive()) tick.run();
         if (playback.playing) root.removeCallbacks(prepare);
         prepareFloating();
+        askForNotification();
     }
 
     /** Only while something plays: a video left paused in full screen would empty the battery. */
@@ -1199,15 +1226,27 @@ public class MainActivity extends Activity {
     /** Asks for the highest refresh rate the screen has at its present resolution. */
     private void useFastestScreenMode() {
         Display display = getWindowManager().getDefaultDisplay();
-        Display.Mode best = display.getMode();
+        Display.Mode now = display.getMode();
+        Display.Mode best = now;
         for (Display.Mode mode : display.getSupportedModes()) {
+            if (!smooth(now, mode)) continue;
             if (mode.getPhysicalWidth() == best.getPhysicalWidth()
                     && mode.getPhysicalHeight() == best.getPhysicalHeight()
                     && mode.getRefreshRate() > best.getRefreshRate()) best = mode;
         }
+        if (best == now) return;
         WindowManager.LayoutParams params = getWindow().getAttributes();
         params.preferredDisplayModeId = best.getModeId();
         getWindow().setAttributes(params);
+    }
+
+    /** Whether the screen changes over without turning black for a moment. */
+    private static boolean smooth(Display.Mode from, Display.Mode to) {
+        if (Build.VERSION.SDK_INT < 31) return true;   // there it cannot be known
+        for (float rate : from.getAlternativeRefreshRates()) {
+            if (Math.abs(rate - to.getRefreshRate()) < .1f) return true;
+        }
+        return false;
     }
 
     private void hideCover() {
@@ -1614,6 +1653,8 @@ public class MainActivity extends Activity {
     public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
         if (!focused || Build.VERSION.SDK_INT < 30 || lastTouch > startedAt) return;
+        WindowInsets now = root.getRootWindowInsets();
+        if (now == null || !now.isVisible(WindowInsets.Type.ime())) return;
         WindowInsetsController bars = getWindow().getInsetsController();
         if (bars != null) bars.hide(WindowInsets.Type.ime());   // that of the last app, see above
         root.requestApplyInsets();

@@ -12,6 +12,10 @@ public class App extends Application {
     public void onCreate() {
         super.onCreate();
         blocker = new Blocker(this);
+        new Thread(() -> {   // while the window is put together
+            MainActivity.asset(getAssets(), "page.js");
+            MainActivity.asset(getAssets(), "app.css");
+        }, "scripts").start();
         new Thread(() -> {   // nothing here is worth waiting for
             UpdateJob.schedule(this);
             removeOld();

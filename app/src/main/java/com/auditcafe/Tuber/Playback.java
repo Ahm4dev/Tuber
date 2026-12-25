@@ -176,6 +176,15 @@ class Playback {
         return Build.VERSION.SDK_INT >= 31 ? cut.asShared() : cut;
     }
 
+    static String pictureOf(String id) {
+        return "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg";
+    }
+
+    /** For a video that a finger lies on: it is most likely opened next. */
+    void warmPicture(String id) {
+        if (id.matches("[\\w-]{6,20}")) loadPicture(pictureOf(id), picture -> { });
+    }
+
     void loadPicture(String address, Consumer<Bitmap> done) {
         if (!address.startsWith("https://")) return;
         Bitmap known = pictures.get(address);

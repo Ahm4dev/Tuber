@@ -1,12 +1,21 @@
 package com.auditcafe.Tuber;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
 public class LinksTest {
     @Test
     public void theSiteIsToldWhetherThePhoneIsDark() {
+        assertFalse(Links.knowsLook(null, true));
+        assertFalse(Links.knowsLook(null, false));
+        assertFalse(Links.knowsLook("PREF=f6=0", true));
+        assertTrue(Links.knowsLook("PREF=f6=0", false));
+        assertTrue(Links.knowsLook("SID=a; PREF=tz=Asia.Riyadh&f6=40080000", true));
+        assertFalse(Links.knowsLook("SID=a; PREF=tz=Asia.Riyadh&f6=40080000", false));
+        assertTrue(Links.knowsLook("PREF=tz=Asia.Riyadh", false));
         assertEquals("f6=40000000", Links.settings(null, true));
         assertEquals("f6=0", Links.settings("", false));
         assertEquals("f6=40000000&tz=Asia.Riyadh", Links.settings("PREF=tz=Asia.Riyadh; VISITOR_INFO1_LIVE=x", true));

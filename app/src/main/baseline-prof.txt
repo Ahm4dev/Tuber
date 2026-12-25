@@ -1,0 +1,5 @@
+# Compiled when the app is installed or soon after, instead of after it has been used for some days.
+HSPLcom/auditcafe/Tuber/**->**(**)**
+Lcom/auditcafe/Tuber/**;
+HSPLandroidx/webkit/**->**(**)**
+Landroidx/webkit/**;

@@ -113,6 +113,18 @@ final class Links {
         return "f6=" + Long.toHexString(flags) + others;
     }
 
+    /** Whether those settings say so already. */
+    static boolean knowsLook(String cookies, boolean night) {
+        Matcher found = SETTINGS.matcher(cookies == null ? "" : cookies);
+        if (!found.find()) return false;
+        for (String part : found.group(1).split("&")) {
+            if (part.matches("f6=[0-9a-fA-F]{1,15}")) {
+                return (Long.parseLong(part.substring(3), 16) & DARK_PHONE) != 0 == night;
+            }
+        }
+        return !night;
+    }
+
     /** Unwraps youtube.com/redirect?q=..., the form links in descriptions take. */
     static Uri unwrap(Uri uri) {
         if (isYouTube(uri) && "/redirect".equals(uri.getPath())) {
