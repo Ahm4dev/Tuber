@@ -125,6 +125,8 @@ html.tuber-mini ytm-app { padding-bottom: 80px !important; }
 /* ---- Cards out of sight are not drawn, which halves the work of scrolling a long list ---- */
 ytm-video-with-context-renderer, ytm-rich-item-renderer { contain-intrinsic-size: auto 340px; }
 html:not(.tuber-still) :is(ytm-video-with-context-renderer, ytm-rich-item-renderer) { content-visibility: auto; }
+/* The same for comments, which are part of the page and become hundreds. */
+html.tuber-comments ytm-engagement-panel[tuber-here="set"] ytm-comment-thread-renderer { content-visibility: auto; contain-intrinsic-size: auto 120px; }
 
 /* ---- One time bar under every Short, see page.js. The site leaves its own out of those under half a minute, ---- */
 /* and has a box for it that lifts the name and the buttons whenever a Short is paused. */

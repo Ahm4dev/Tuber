@@ -9,8 +9,11 @@ import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.graphics.drawable.Icon;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -24,6 +27,9 @@ public class PlaybackService extends Service {
     private static final String CHANNEL = "playback";
     private static final int NOTIFICATION = 1;
     private static final long GAP_MS = 60_000;
+    /** The page reports a new video piece by piece. What comes within this time is shown at once. */
+    private static final long GATHER_MS = 120;
+    private static final long GATHER_PICTURE_MS = 600;
     private static final String PLAY = "com.auditcafe.Tuber.PLAY";
     private static final String PAUSE = "com.auditcafe.Tuber.PAUSE";
     private static final String NEXT = "com.auditcafe.Tuber.NEXT";
@@ -31,6 +37,9 @@ public class PlaybackService extends Service {
     private static final String CLOSE = "com.auditcafe.Tuber.CLOSE";
 
     private final Runnable listener = this::update;
+    private final Runnable show = this::show;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private long changedAt;   // the first change that is not shown yet, or 0
     private Playback playback;
     private Controls controls;
     private PowerManager.WakeLock wakeLock;
@@ -50,14 +59,16 @@ public class PlaybackService extends Service {
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "tuber:playback");
         wakeLock.setReferenceCounted(false);
 
+        if (playback.isActive()) controls.update();
         showNotification();   // at once: should playback end before onStartCommand, Android would call it a crash
         if (playback.listener == null) playback.listener = listener;
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        showNotification();
-        if (intent != null && intent.getAction() != null) run(intent.getAction());
+        // Android wants this for each start in the foreground, but not for the buttons.
+        if (intent == null || intent.getAction() == null) showNotification();
+        else run(intent.getAction());
         update();
         return START_NOT_STICKY;
     }
@@ -76,6 +87,7 @@ public class PlaybackService extends Service {
     @Override
     public void onDestroy() {
         if (playback.listener == listener) playback.listener = null;
+        handler.removeCallbacks(show);
         controls.close();
         wakeLock.release();
         super.onDestroy();
@@ -114,16 +126,29 @@ public class PlaybackService extends Service {
             wakeLock.acquire(GAP_MS);   // the next video has to load, with the screen off as well
         }
 
+        long now = SystemClock.uptimeMillis();
+        if (changedAt == 0) changedAt = now;
+        handler.removeCallbacks(show);
+        handler.postAtTime(show, changedAt + (playback.artworkComing ? GATHER_PICTURE_MS : GATHER_MS));
+    }
+
+    /** Each of these makes the system draw the notification anew, so only what has changed, and all in one. */
+    private void show() {
+        changedAt = 0;
+        if (!needed()) return;
         controls.update();
-        // It carries a picture to another process, and the page has something to say several times for each video.
-        List<Object> now = Arrays.asList(controls.title(), playback.artist, playback.artwork, playback.playing,
-                playback.canNext, playback.canPrevious);
-        if (now.equals(notified)) return;
-        notified = now;
+        if (content().equals(notified)) return;
+        notified = content();
         getSystemService(NotificationManager.class).notify(NOTIFICATION, notification());
     }
 
+    private List<Object> content() {
+        return Arrays.asList(controls.title(), playback.artist, playback.artwork, playback.playing,
+                playback.canNext, playback.canPrevious);
+    }
+
     private void showNotification() {
+        notified = content();
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
         } else {
