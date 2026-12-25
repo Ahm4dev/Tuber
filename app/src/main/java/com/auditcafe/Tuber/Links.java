@@ -9,11 +9,16 @@ import java.util.regex.Pattern;
 /** Decides which addresses belong inside the app. */
 final class Links {
     static final String HOME = "https://m.youtube.com/";
+    /** Where a page waits to be sent on to a video: it has all of the site's parts, but few pictures and no previews. */
+    static final String LIGHT = "https://m.youtube.com/feed/you";
 
     private static final Pattern URL = Pattern.compile("https?://[^\\s<>\"'«»()\\[\\]]+");
     private static final Pattern GOOGLE = Pattern.compile("(.+\\.)?google\\.(com?\\.)?[a-z]{2,3}");
     /** Those of Google's sites that belong to the session: signing in, consent and the account. */
     private static final Pattern ACCOUNT = Pattern.compile("(accounts|consent|myaccount)\\.google\\.(com?\\.)?[a-z]{2,3}");
+
+    private static final Pattern SETTINGS = Pattern.compile("(?:^|;\\s*)PREF=([^;]*)");
+    private static final long DARK_PHONE = 0x40000000;   // among the flags in "f6"
 
     private Links() {}
 
@@ -88,6 +93,24 @@ final class Links {
             out.appendQueryParameter(name, uri.getQueryParameter(name));
         }
         return out.build().toString();
+    }
+
+    /**
+     * The value for the site's cookie of settings that says whether the phone is dark. The site itself
+     * only notes that with the first page after a change, which then comes in the look of before.
+     *
+     * @param cookies all that the site has, as they are sent to it; may be null
+     */
+    static String settings(String cookies, boolean night) {
+        Matcher found = SETTINGS.matcher(cookies == null ? "" : cookies);
+        long flags = 0;
+        StringBuilder others = new StringBuilder();
+        for (String part : found.find() ? found.group(1).split("&") : new String[0]) {
+            if (part.matches("f6=[0-9a-fA-F]{1,15}")) flags = Long.parseLong(part.substring(3), 16);
+            else if (!part.isEmpty() && !part.startsWith("f6=")) others.append('&').append(part);
+        }
+        flags = night ? flags | DARK_PHONE : flags & ~DARK_PHONE;
+        return "f6=" + Long.toHexString(flags) + others;
     }
 
     /** Unwraps youtube.com/redirect?q=..., the form links in descriptions take. */

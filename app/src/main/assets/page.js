@@ -1,6 +1,6 @@
 // Runs before the page's own scripts. The app puts these in front of it: ROLE ("lists", "shorts" or
 // "watch"; each is a page of its own, so that none loses its place), CSS, BLOCKING (whether an ad
-// blocker is on), QUALITY (lines of Shorts, 0 for automatic) and HOLD (see "No white flash").
+// blocker is on) and QUALITY (lines of Shorts, 0 for automatic).
 if (window.top === window && !window.tuberOpen) {
   const native = window.tuberNative;
   const post = (message) => native?.postMessage(JSON.stringify(message));
@@ -26,11 +26,17 @@ if (window.top === window && !window.tuberOpen) {
     if (document.documentElement) add(); else addEventListener("DOMContentLoaded", add);
   }
 
+  // The look that was chosen on the site, which keeps it in this cookie; without one it follows the phone.
+  const chosenLook = () => {
+    const flags = parseInt(document.cookie.match(/\bPREF=(?:[^;]*&)?f6=([\da-f]+)/)?.[1] || "0", 16);
+    return flags & 0x80000 ? "light" : flags & 0x400 ? "dark" : "";
+  };
+
   // ---- No white flash in the dark ----
-  // The site is white until it has fetched its dark style sheet. The page stays dark and empty for
-  // that long; not for people who chose the light look on a dark phone, whom HOLD leaves out.
-  let holding = HOLD && ROLE !== "shorts" && matchMedia("(prefers-color-scheme: dark)").matches
-    && location.hostname === "m.youtube.com";
+  // The site is white until it has fetched its dark style sheet. The page stays dark and empty for that long.
+  const look = chosenLook();
+  let holding = ROLE !== "shorts" && location.hostname === "m.youtube.com"
+    && (look ? look === "dark" : matchMedia("(prefers-color-scheme: dark)").matches);
   if (holding) {
     const hold = (on) => document.documentElement?.classList.toggle("tuber-hold", on);
     let loaded = 0;
@@ -63,6 +69,7 @@ if (window.top === window && !window.tuberOpen) {
 
   // ---- More of a list is fetched long before its end is reached ----
   // The site asks when the end is a tenth of a screen away; here it is eight screens, and two for pictures.
+  // Comments are asked for three screens ahead. In a sheet that has become part of the page, the screen counts.
   const Observer = window.IntersectionObserver;
   window.IntersectionObserver = class extends Observer {
     #callback; #options; #wide = new Map();
@@ -72,12 +79,15 @@ if (window.top === window && !window.tuberOpen) {
       this.#options = options;
     }
     observe(element) {
-      if (this.#options?.rootMargin !== "10%" || this.#options.root) return super.observe(element);
-      const margin = element.localName === "ytm-continuation-item-renderer" ? "800%" : "200%";
+      const { rootMargin, root } = this.#options || {};
+      const flat = ROLE === "watch" && root instanceof Element && root.closest("ytm-engagement-panel");
+      if (!flat && (rootMargin !== "10%" || root)) return super.observe(element);
+      const margin = element.localName !== "ytm-continuation-item-renderer" ? "200%"
+        : element.closest("ytm-engagement-panel") ? "300%" : "800%";
       let wide = this.#wide.get(margin);
       if (!wide) {
         wide = new Observer((entries) => this.#callback.call(this, entries, this),
-          { ...this.#options, rootMargin: `${margin} 10%` });
+          { ...this.#options, root: null, rootMargin: `${margin} 10%`, scrollMargin: margin === "300%" ? "200% 0px" : "0px" });
         this.#wide.set(margin, wide);
       }
       wide.observe(element);
@@ -110,29 +120,46 @@ if (window.top === window && !window.tuberOpen) {
     };
   }
 
-  // ---- Shorts made ready ahead of time stop as soon as there is a picture, and wait to be shown ----
-  // The app keeps the page silent meanwhile.
+  // ---- Shorts are heard only while they can be seen ----
+  // Those made ready ahead of time stop as soon as there is a picture, and wait to be shown; the app keeps
+  // the page silent meanwhile. It also says when Shorts go out of sight: behind a list, a video or another app.
   let waiting = ROLE === "shorts" && location.hash === "#wait";
+  let resume = false;   // what that has stopped goes on afterwards, but not what the user stopped
+  let latest = null;
   const shortsPlayer = () => document.querySelector(".html5-video-player");
+  const shortsVideo = () => (latest?.isConnected ? latest : shortsPlayer()?.querySelector("video"));
   if (ROLE === "shorts") {
+    let away = false;
     const hold = (event) => {
-      if (!waiting) return;
-      event.target.pause();
-      post({ waiting: true });
+      if (event.target instanceof HTMLVideoElement) latest = event.target;
+      if (waiting) {
+        if (event.type !== "playing") return;   // not before there is a picture
+        event.target.pause();
+        post({ waiting: true });
+      } else {
+        resume = away;
+        if (away) event.target.pause();   // such as one that was still loading
+      }
     };
-    const wait = (on) => {
-      waiting = on;
-      if (on) document.addEventListener("playing", hold, true);
-      else document.removeEventListener("playing", hold, true);
+    for (const type of ["play", "playing"]) document.addEventListener(type, hold, true);
+    if (waiting) history.replaceState(history.state, "", "/shorts");   // the site starts such a video twice otherwise
+    window.tuberSeen = (seen, goOn) => {
+      const video = shortsVideo();
+      if (!seen) {
+        if (waiting || away) return;
+        const ran = !!video && !video.paused && !video.ended;
+        away = true;
+        window.tuberMedia("pause");
+        resume = ran;
+        return;
+      }
+      away = false;
+      if (goOn && resume) video?.play().catch(() => {});
     };
-    if (waiting) {
-      history.replaceState(history.state, "", "/shorts");   // the site starts such a video twice otherwise
-      wait(true);
-    }
     window.tuberWake = () => {
       if (!waiting) return;
-      wait(false);
-      const video = document.querySelector("video");
+      waiting = away = false;
+      const video = shortsVideo();
       if (video?.muted) shortsPlayer()?.unMute?.();
       video?.play().catch(() => {});
       report();
@@ -142,7 +169,7 @@ if (window.top === window && !window.tuberOpen) {
     window.tuberNext = () => {
       if (waiting) return;
       const last = location.pathname;
-      wait(true);
+      waiting = true;
       report();
       document.body.dispatchEvent(new KeyboardEvent("keydown",
         { key: "ArrowDown", code: "ArrowDown", keyCode: 40, which: 40, bubbles: true, cancelable: true }));
@@ -150,36 +177,55 @@ if (window.top === window && !window.tuberOpen) {
     };
   }
 
-  // ---- Quality of Shorts ----
-  // The site has no choice of quality for them. Its player reads one from its storage, though, so
-  // in this page it finds there what was chosen in the app; ordinary videos keep their own.
+  // ---- Quality ----
+  // The site's player keeps the quality that was last chosen, as a number of lines, in the page's storage.
+  const NAMES = { 2160: "hd2160", 1440: "hd1440", 1080: "hd1080", 720: "hd720", 480: "large", 360: "medium", 240: "small", 144: "tiny" };
+  const KEY = "yt-player-quality";
+  const entry = (lines) => {
+    const now = Date.now();
+    return JSON.stringify({ data: JSON.stringify({ quality: lines, previousQuality: lines }), creation: now, expiration: now + 3e10 });
+  };
+  // For the video that is there already.
+  const setQuality = (it, choice) => {
+    if (!choice) { it?.setPlaybackQualityRange?.("auto", "auto"); return; }
+    const have = it?.getAvailableQualityLevels?.() || [];
+    const lines = Object.keys(NAMES).map(Number).filter((n) => have.includes(NAMES[n]));
+    if (!lines.length) return;
+    const best = Math.max(...lines.filter((n) => n <= choice), Math.min(...lines));   // or the nearest below
+    if (it.getPlaybackQuality?.() !== NAMES[best]) it.setPlaybackQualityRange?.(NAMES[best], NAMES[best]);
+  };
+  let tellQuality = () => {};
   if (ROLE === "shorts") {
-    const NAMES = { 2160: "hd2160", 1440: "hd1440", 1080: "hd1080", 720: "hd720", 480: "large", 360: "medium", 240: "small", 144: "tiny" };
-    const KEY = "yt-player-quality";
+    // The site has no choice of quality for them, but the same player: in this page it finds in the
+    // storage what was chosen in the app for Shorts, and does not touch what ordinary videos have there.
     const read = Storage.prototype.getItem;
     const write = Storage.prototype.setItem;
     let choice = QUALITY;
     Storage.prototype.getItem = function (key) {
       if (key !== KEY) return read.call(this, key);
-      if (!choice) return null;
-      const now = Date.now();
-      return JSON.stringify({ data: JSON.stringify({ quality: choice, previousQuality: choice }), creation: now, expiration: now + 3e10 });
+      return choice ? entry(choice) : null;
     };
     Storage.prototype.setItem = function (key, value) {
       if (key !== KEY) write.call(this, key, value);
     };
-    const apply = () => {
-      const it = shortsPlayer();
-      if (!choice) { it?.setPlaybackQualityRange?.("auto", "auto"); return; }
-      const have = it?.getAvailableQualityLevels?.() || [];
-      const lines = Object.keys(NAMES).map(Number).filter((n) => have.includes(NAMES[n]));
-      if (!lines.length) return;
-      const best = Math.max(...lines.filter((n) => n <= choice), Math.min(...lines));   // or the nearest below
-      if (it.getPlaybackQuality?.() !== NAMES[best]) it.setPlaybackQualityRange?.(NAMES[best], NAMES[best]);
-    };
     // For one that was fetched before the choice was made.
-    document.addEventListener("playing", () => { if (choice && !waiting) apply(); }, true);
-    window.tuberQuality = (lines) => { choice = lines; apply(); };
+    document.addEventListener("playing", () => { if (choice && !waiting) setQuality(shortsPlayer(), choice); }, true);
+    window.tuberQuality = (lines) => { choice = lines; setQuality(shortsPlayer(), choice); };
+  } else {
+    // For ordinary videos the app and the menu in the player share that place, so that both always agree.
+    window.tuberQuality = (lines) => {
+      setQuality(player(), lines);
+      localStorage.setItem(KEY, entry(lines));   // last, as the player only knows of what this video has
+      tellQuality();
+    };
+    let told;
+    tellQuality = () => {
+      let now = 0;
+      try { now = Number(JSON.parse(JSON.parse(localStorage.getItem(KEY)).data).quality) || 0; } catch { /* none yet */ }
+      if (now === told) return;
+      told = now;
+      post({ quality: now });
+    };
   }
 
   // ---- Sound ----
@@ -258,6 +304,8 @@ if (window.top === window && !window.tuberOpen) {
   const here = (url) => location.pathname === url.pathname && idOf(new URL(location.href)) === idOf(url);
 
   const DETAILS = "ytm-slim-video-metadata-section-renderer";
+  const TITLE = "ytm-slim-video-information-renderer";   // with the line under it; opens the description
+  const NAME = "ytm-video-description-header-renderer :is(.header-title, h1, h2)";   // the title again, in there
   const PROBLEM = ".player-error-overlay";   // says why there is no video
 
   // Opens an address within this page, without loading the page again if that is possible.
@@ -284,6 +332,7 @@ if (window.top === window && !window.tuberOpen) {
       }, 40);
       return;
     }
+    if (!again) inPage?.querySelector(CLOSE)?.click();   // the comments of the last video
     const before = again ? [] : [document.querySelector(DETAILS), document.querySelector(PROBLEM)];
     if (!endpoint && ROLE === "watch") {
       endpoint = {
@@ -339,7 +388,7 @@ if (window.top === window && !window.tuberOpen) {
         return;
       }
       if (!details || details === oldDetails) return;
-      if (!page) { page = true; post({ page: idOf(url) }); }
+      if (!page) { page = true; showTitle(); post({ page: idOf(url) }); }
       const video = document.querySelector("#movie_player video");
       if (!video || video.readyState < 2) return;
       clearInterval(timer);
@@ -386,50 +435,128 @@ if (window.top === window && !window.tuberOpen) {
 
   // ---- The time bar of Shorts, which can also be dragged ----
   if (ROLE === "shorts") {
+    const EDGE = 44;   // how far from the lower edge a finger may take hold of it
     const bar = document.createElement("div");
     const line = document.createElement("i");
+    const clock = document.createElement("b");
     bar.id = "tuber-time";
-    bar.append(line);
-    let holding = false;
+    bar.append(line, clock);
     let shown = -1;
-    const video = () => document.querySelector(".html5-video-player video") || document.querySelector("video");
+    let touch = null;
+    const length = () => {
+      const all = shortsVideo()?.duration;
+      return all > 0 && Number.isFinite(all) ? all : 0;
+    };
     const show = (part) => {
       if (Math.abs(part - shown) < .0004) return;
       // Glides from one report of the time to the next, but jumps to where the finger or a new video is.
-      line.style.transition = !holding && part > shown && part - shown < .2 ? "transform .26s linear" : "none";
+      line.style.transition = !touch?.on && part > shown && part - shown < .2 ? "transform .26s linear" : "none";
       line.style.transform = `scaleX(${part})`;
       shown = part;
     };
+    const time = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
+
+    // A finger that moves sideways along the lower edge drags it. A tap there and moving up or down are the site's.
+    const drag = (event) => {
+      if (!touch) return;
+      const { clientX, clientY } = event.touches[0];
+      if (!touch.on) {
+        const [across, along] = [Math.abs(clientX - touch.x), Math.abs(clientY - touch.y)];
+        if (event.touches.length > 1 || along > 8 && along >= across || !event.cancelable) { touch = null; return; }
+        if (across < 8) return;
+        // The site hears that this touch is over, as it does when the browser takes one for scrolling.
+        event.target.dispatchEvent(new TouchEvent("touchcancel",
+          { bubbles: true, changedTouches: [event.changedTouches[0]] }));
+        touch.on = true;
+        bar.classList.add("held");
+      }
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      show(Math.min(1, Math.max(0, clientX / innerWidth)));
+      clock.textContent = `${time(shown * length())} / ${time(length())}`;
+    };
+    addEventListener("touchstart", (event) => {
+      const { clientX, clientY } = event.touches[0];
+      const hit = event.touches.length === 1 && clientY > innerHeight - EDGE && length();
+      touch = hit ? { x: clientX, y: clientY } : null;
+    }, { capture: true, passive: true });
+    const drop = (event) => {
+      if (!event.isTrusted) return;   // the one from above
+      if (touch?.on) {
+        event.stopImmediatePropagation();
+        bar.classList.remove("held");
+        if (event.type === "touchend" && length()) shortsVideo().currentTime = shown * length();
+      }
+      touch = null;
+    };
+    addEventListener("touchend", drop, true);
+    addEventListener("touchcancel", drop, true);
+
+    // It is part of the layer that has the name and the buttons: nothing of the video covers it there, while
+    // the comments and the menus open above it. The site makes that layer anew at times.
+    const place = () => {
+      const layer = document.querySelector(".touch-controls") || document.querySelector("#player-container-id");
+      if (!layer || bar.parentNode === layer) return;
+      layer.append(bar);
+      (layer.closest("shorts-video") || layer).addEventListener("touchmove", drag, { capture: true, passive: false });
+    };
     const update = () => {
-      const now = video();
-      if (!bar.isConnected && document.body) document.body.append(bar);
-      const known = now && now.duration > 0 && Number.isFinite(now.duration);
-      bar.style.visibility = known ? "" : "hidden";
-      if (!holding) show(known ? now.currentTime / now.duration : 0);
+      place();
+      if (!touch?.on) show(length() ? shortsVideo().currentTime / length() : 0);
     };
     for (const type of ["timeupdate", "loadedmetadata", "durationchange", "emptied", "seeked", "playing"]) {
-      document.addEventListener(type, (event) => { if (event.target === video()) update(); }, true);
+      document.addEventListener(type, (event) => { if (event.target === shortsVideo()) update(); }, true);
     }
-    const partAt = (event) => Math.min(1, Math.max(0, event.touches[0].clientX / innerWidth));
-    let from = 0;
-    bar.addEventListener("touchstart", (event) => { from = event.touches[0].clientX; }, { passive: true });
-    bar.addEventListener("touchmove", (event) => {
-      if (!holding && Math.abs(event.touches[0].clientX - from) < 6) return;
-      holding = true;
-      bar.classList.add("held");
-      show(partAt(event));
-      event.stopPropagation();
-    }, { passive: true });
-    const drop = (event) => {
-      if (!holding) return;
-      holding = false;
-      bar.classList.remove("held");
-      const now = video();
-      if (event.type === "touchend" && now?.duration > 0) now.currentTime = shown * now.duration;
-      event.stopPropagation();
+    addEventListener("DOMContentLoaded", () => {
+      new MutationObserver(place).observe(document.body, { childList: true, subtree: true });
+    });
+  }
+
+  // ---- The name and the buttons of a Short stay where they are when it is touched ----
+  // The site makes room under them for a bigger time bar of its own while a Short is paused. The style sheet
+  // takes that away; should the site lift them in another way as well, this puts them back.
+  if (ROLE === "shorts") {
+    const parts = new Map();   // each with its height above the lower edge of the picture and how far it is moved
+    const height = (part) => (part.closest("shorts-video") || document.documentElement).getBoundingClientRect().bottom
+      - part.getBoundingClientRect().bottom;
+    const move = (part, way) => {
+      const it = parts.get(part);
+      if (Math.abs(way - it.way) < .5) return;
+      part.style.translate = way ? `0 ${way}px` : "";
+      it.way = way;
     };
-    bar.addEventListener("touchend", drop);
-    bar.addEventListener("touchcancel", drop);
+    const release = () => {
+      for (const part of parts.keys()) move(part, 0);
+      parts.clear();
+    };
+    const playing = () => shortsVideo()?.paused === false;
+    const small = () => document.documentElement.classList.contains("tuber-sheet");   // for the comments, see below
+    let until = 0;
+    let running = false;
+    const keep = () => {
+      running = performance.now() < until;
+      if (small() || !running && playing()) { running = false; release(); return; }   // however the site has it then is right
+      for (const [part, it] of parts) {
+        const risen = part.isConnected ? height(part) + it.way - it.height : 0;
+        move(part, risen > 1 && risen < 200 ? risen : 0);
+      }
+      if (running) requestAnimationFrame(keep);
+    };
+    const watch = () => {
+      until = performance.now() + 700;   // longer than any of the site's own movements
+      if (!running && parts.size) { running = true; requestAnimationFrame(keep); }
+    };
+    addEventListener("touchstart", () => {
+      if (small()) return;
+      if (!running && playing()) {
+        release();
+        for (const part of document.querySelectorAll("yt-reel-metapanel-view-model, reel-action-bar-view-model")) {
+          parts.set(part, { height: height(part), way: 0 });
+        }
+      }
+      watch();
+    }, { capture: true, passive: true });
+    for (const type of ["touchend", "pause", "play"]) document.addEventListener(type, watch, true);
   }
 
   // ---- "Save" beside a Short. The site has it only inside its menu, so this opens that and picks it. ----
@@ -475,14 +602,292 @@ if (window.top === window && !window.tuberOpen) {
     for (const type of ["playing", "timeupdate"]) document.addEventListener(type, add, true);
   }
 
+  // ---- The site's sheets: comments, the description, a playlist and others ----
+  // They are in the page from the start, hidden, and lie above it when they are opened.
+  const CLOSE = ".close-button button, .ytWebScrimHiddenButton, .bottom-sheet-overlay button, button.hidden-button";
+  const visible = (part) => {
+    const style = getComputedStyle(part);
+    return style.visibility !== "hidden" && style.display !== "none" && part.offsetHeight > 0;
+  };
+  const openSheets = () => [...document.querySelectorAll("ytm-engagement-panel")].filter(visible);
+  const frameOf = (sheet) => sheet.querySelector(".engagement-panel-container");   // the part of one that moves
+  // How far the site has it open, or is about to: from 0 to 1.
+  const openness = (sheet) => {
+    const frame = frameOf(sheet);
+    const [, way, unit] = /translate(?:Y\(|3d\([^,]+,\s*)(-?[\d.]+)(px|%)/.exec(frame?.style.transform || "") || [];
+    return way ? 1 - Math.min(1, Math.max(0, way / (unit === "%" ? 100 : frame.offsetHeight || 1))) : 1;
+  };
+  // A slow phone takes far longer for that than the site has planned.
+  const moves = (sheet) => (frameOf(sheet)?.getAnimations?.() || []).length > 0;
+  let sheetChanged = () => {};
+  const known = new WeakSet();
+  const sheetWatch = new MutationObserver(() => watchSheets());
+  const watchSheets = () => {
+    if (!known.has(document.body)) {
+      known.add(document.body);
+      sheetWatch.observe(document.body, { subtree: true, attributeFilter: ["engagement-panel-open", "inert"] });
+    }
+    for (const sheet of document.querySelectorAll("ytm-engagement-panel")) {
+      for (const part of [sheet, frameOf(sheet)]) {
+        if (!part || known.has(part)) continue;
+        known.add(part);
+        sheetWatch.observe(part, { attributes: true });
+      }
+    }
+    sheetChanged();
+  };
+
+  // ---- Comments and the description of a video are part of the page ----
+  // The site lays them over the page, which has to wait beneath. Here such a sheet lies in the page, right under the
+  // title and the buttons, and scrolls along with it. The videos below move down for the description and make way for
+  // the comments. The style sheet has the rest, by the marks that are set here.
+  let inPage = null;
+  let showTitle = () => {};
+  if (ROLE === "watch") {
+    const KINDS = { "tuber-comments": ".engagement-panel-comments-section", "tuber-about": ".video-description-ep-identifier" };
+    const kindOfSheet = (sheet) => Object.keys(KINDS).find((kind) => sheet.querySelector(KINDS[kind]));
+    const classes = () => document.documentElement.classList;
+    const unfit = new WeakSet();   // should one not take to it, it stays as the site has it
+    const going = new Map();   // those that the site is putting away, and how far open they were at the least
+    let seen = [];   // those that were open a moment ago
+    let settle = 0;
+    let patience = 0;
+    let afterwards = null;   // to be clicked when the open one has gone
+    let before = 0;   // where the page was when the sheet was opened
+    let last = 0;
+    addEventListener("scroll", () => { last = scrollY; }, { passive: true });
+
+    const topOf = (part) => {
+      let top = 0;
+      for (let one = part; one; one = one.offsetParent) top += one.offsetTop;
+      return top;
+    };
+    const room = (part) => parseFloat(getComputedStyle(part).borderBottomWidth) || 0;   // what is made for the sheet
+    const fit = () => {
+      const above = document.querySelector(DETAILS);
+      if (!inPage || !above) return;
+      const { style } = document.documentElement;
+      const set = (name, length) => {
+        if (style.getPropertyValue(name) !== `${length}px`) style.setProperty(name, `${length}px`);
+      };
+      set("--tuber-at", topOf(above) + above.offsetHeight - room(above) - topOf(inPage.offsetParent));
+      set("--tuber-player", document.querySelector("#player-container-id")?.offsetHeight || 0);
+      set("--tuber-room", inPage.offsetHeight);
+    };
+    const sizes = new ResizeObserver(fit);
+
+    const enter = (sheet) => {
+      inPage = sheet;
+      before = last;
+      sheet.setAttribute("tuber-here", "moving");
+      classes().add("tuber-inline", kindOfSheet(sheet));
+      const arrow = document.querySelector(`${TITLE} .slim-video-information-show-more`);
+      classes().toggle("tuber-arrow", !!arrow && visible(arrow));
+      showTitle();
+      fit();
+      if (Math.abs(scrollY - before) > 1) scrollTo(0, before);   // the site stops the page by taking it out of place
+      for (const part of [sheet, document.querySelector(DETAILS), document.querySelector("#player-container-id")]) {
+        if (part) sizes.observe(part);
+      }
+      let turns = 0;
+      const set = () => {
+        if ((moves(sheet) || openness(sheet) < 1) && turns++ < 40) { settle = later(150, set); return; }
+        sheet.setAttribute("tuber-here", "set");
+        sheetChanged();
+      };
+      clearTimeout(settle);
+      settle = later(450, set);
+    };
+    const leave = () => {
+      const sheet = inPage;
+      const height = sheet.offsetHeight;
+      const covered = document.querySelector("#player-container-id")?.offsetHeight || 0;
+      // Whoever has gone on to the videos below keeps them in sight; else it goes back to where it was.
+      last = scrollY + covered > topOf(sheet) + height ? scrollY - height : Math.min(scrollY, before);
+      inPage = null;
+      clearTimeout(settle);
+      sizes.disconnect();
+      sheet.removeAttribute("tuber-here");
+      classes().remove(...Object.keys(KINDS), "tuber-titled", "tuber-untitled", "tuber-arrow");
+      if (unfit.has(sheet) || !sheet.isConnected || !visible(sheet)) return arrive();
+      going.set(sheet, openness(sheet));   // the site lets it glide away first; it is not to be seen any more
+      sheet.setAttribute("tuber-gone", "");
+      let turns = 0;
+      const wait = () => {
+        if (inPage) return;
+        if ([...going.keys()].some(moves) && turns++ < 4) { patience = later(1500, wait); return; }
+        for (const one of [...going.keys()]) arrive(one);
+        sheetChanged();
+      };
+      clearTimeout(patience);
+      patience = later(1500, wait);
+      scrollTo(0, last);
+    };
+    const arrive = (sheet) => {
+      if (sheet) { going.delete(sheet); sheet.removeAttribute("tuber-gone"); }
+      if (inPage || going.size) return;
+      classes().remove("tuber-inline");
+      if (Math.abs(scrollY - last) > 1) scrollTo(0, last);   // the site has put it back to where it was at first
+      const part = afterwards;
+      afterwards = null;
+      if (part?.isConnected) later(0, () => part.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window })));
+    };
+    // Whether all of it is to be seen, and not only a part that scrolls by itself.
+    const whole = (sheet) => {
+      const inner = sheet.querySelector(".engagement-panel-content-wrapper > *");
+      for (let part = inner; part && part !== sheet; part = part.parentElement) {
+        if (part.scrollHeight > part.clientHeight + 40 && getComputedStyle(part).overflowY !== "visible") return false;
+      }
+      return !inner || inner.offsetHeight <= sheet.offsetHeight + 4;
+    };
+    sheetChanged = () => {
+      const open = openSheets();
+      for (const [sheet, least] of [...going]) {
+        const now = openness(sheet);
+        if (!open.includes(sheet) || now === 1 && least < 1) arrive(sheet);   // or it has been called back
+        else going.set(sheet, Math.min(now, least));
+      }
+      const next = open.find((sheet) => sheet !== inPage && !going.has(sheet) && !unfit.has(sheet)
+        && kindOfSheet(sheet) && !(inPage && seen.includes(sheet)));
+      seen = open;
+      if (inPage) {
+        const set = inPage.getAttribute("tuber-here") === "set";
+        if (set && !whole(inPage)) unfit.add(inPage);
+        if (next || !open.includes(inPage) || unfit.has(inPage) || set && openness(inPage) < 1) leave();
+      }
+      if (next && !inPage && document.querySelector(DETAILS)) enter(next);
+      if (!inPage) return;
+      fit();
+      if (open.every((sheet) => sheet === inPage || going.has(sheet))) {
+        for (const part of document.querySelectorAll("[inert]")) if (part.querySelector(DETAILS)) part.inert = false;
+      }
+    };
+    // The site would drag the sheet away with the finger; here the finger scrolls the page.
+    addEventListener("touchmove", (event) => {
+      if (inPage?.contains(event.target)) event.stopPropagation();
+    }, { capture: true, passive: true });
+    // What unfolds the description folds it up again. And as the site knows only one sheet at a time, with the page
+    // out of reach beneath, what opens another one has to wait until this one has gone.
+    addEventListener("click", (event) => {
+      if (!event.isTrusted || !inPage || inPage.contains(event.target) || event.target.closest("a")) return;
+      const about = event.target.closest(TITLE);
+      if (!about && !event.target.closest('[section-identifier="comments-entry-point"], yt-video-metadata-carousel-view-model')) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      afterwards = about && kindOfSheet(inPage) === "tuber-about" ? null : event.target;
+      inPage.querySelector(CLOSE)?.click();
+    }, true);
+
+    // The site cuts the title off after one line, on right-to-left pages even at its beginning. Here it has two, and
+    // all of them with the description, which then need not repeat it. Should there be no room for that, the one of
+    // the description takes its place: the name is never there twice.
+    let titled = null;
+    const unmark = () => {
+      for (const part of document.querySelectorAll("[tuber-title]")) part.removeAttribute("tuber-title");
+    };
+    // Letters and digits only: the site has pictures in place of emoji, and spaces of its own.
+    const plain = (text) => (text || "").normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, "");
+    // Whether the site has left it no room for a second line.
+    const crowded = (title) => {
+      const area = title.getBoundingClientRect();
+      const around = title.closest(TITLE) || title.parentElement;
+      return around.getBoundingClientRect().bottom < area.bottom - 1 || [...around.querySelectorAll("*")].some((part) => {
+        if (part.contains(title) || title.contains(part)) return false;
+        if (!part.textContent.trim() || !visible(part)) return false;   // such as the layer that shows a touch
+        const { left, top, right, bottom, height } = part.getBoundingClientRect();
+        return height && top < area.bottom - 4 && bottom > area.top + 4 && left < area.right - 4 && right > area.left + 4;
+      });
+    };
+    showTitle = () => {
+      const details = document.querySelector(DETAILS);
+      const texts = [document.title.replace(/ - YouTube$/, "").replace(/^\(\d+\+?\) /, ""), metadata?.title,
+        inPage?.querySelector(NAME)?.textContent].map(plain).filter(Boolean);
+      const says = (part) => texts.includes(plain(part.textContent));
+      if (!titled?.isConnected || !says(titled)) {
+        unmark();
+        titled?.removeAttribute("tuber-name");
+        const parts = [...details?.querySelectorAll("h1, h2, h3, div, span") || []];
+        titled = parts.find((part) => says(part) && visible(part))
+          || parts.find((part) => /^H/.test(part.tagName) && part.closest(TITLE) && visible(part)) || null;
+        titled?.setAttribute("tuber-name", "");
+        titled?.setAttribute("tuber-title", "all");
+        for (const part of titled?.querySelectorAll("*") || []) if (says(part)) part.setAttribute("tuber-title", "");
+        if (titled && crowded(titled)) unmark();
+      }
+      const about = classes().contains("tuber-about") && !!titled;
+      const full = about && titled.scrollWidth <= titled.clientWidth + 2 && titled.scrollHeight <= titled.clientHeight + 4;
+      classes().toggle("tuber-titled", full);
+      classes().toggle("tuber-untitled", about && !full);
+    };
+  }
+
+  // ---- The comments of a Short come up, and the Short with them: it goes on, smaller, in the room above ----
+  if (ROLE === "shorts") {
+    const GAP = 8;
+    let sheet = null;
+    let stage = null;
+    let shown = 0;   // how far they are up
+    let check = 0;
+    let tidy = 0;
+    const move = (part, ms, ease = "ease-out") => {
+      shown = part;
+      document.documentElement.classList.toggle("tuber-sheet", part > .02);
+      if (!stage) return;
+      const top = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--tuber-top")) || 0;
+      const room = innerHeight - (sheet?.offsetHeight || 0) - top - 2 * GAP;
+      const size = 1 - (1 - Math.max(.15, room / innerHeight)) * part;
+      const { style } = stage;
+      style.transformOrigin = "50% 0";
+      style.transition = ms ? `transform ${ms}ms ${ease}` : "none";
+      style.transform = `translateY(${(top + GAP) * part}px) scale(${size})`;
+      clearTimeout(tidy);
+      if (!part) tidy = later(ms + 50, () => { if (!shown) style.transform = style.transition = style.transformOrigin = ""; });
+    };
+    // It goes the same way as the sheet, for as long and with the same speed; under a finger, step by step.
+    const follow = () => {
+      const part = openness(sheet);
+      if (part !== shown) {
+        const frame = frameOf(sheet) && getComputedStyle(frameOf(sheet));
+        const ms = (parseFloat(frame?.transitionDuration) || 0) * 1000;
+        const jump = Math.abs(part - shown) > .5;
+        move(part, ms || (jump ? 250 : 0), ms ? frame.transitionTimingFunction.split(/,(?![^(]*\))/)[0] : undefined);
+      }
+      let turns = 0;
+      const compare = () => {   // should the site move it in another way, go by where it is
+        if (!sheet || turns++ > 20) return;
+        if (!moves(sheet)) {
+          const top = (frameOf(sheet) || sheet).getBoundingClientRect().top;
+          const real = Math.min(1, Math.max(0, (innerHeight - top) / (sheet.offsetHeight || 1)));
+          if (Math.abs(real - shown) < .04) return;
+          move(real, 150);
+        }
+        check = later(250, compare);
+      };
+      clearTimeout(check);
+      check = later(600, compare);
+    };
+    sheetChanged = () => {
+      const open = openSheets()[0] || null;
+      if (open !== sheet) {
+        sheet?.removeAttribute("tuber-here");
+        if (sheet && !open && shown) move(0, 200);
+        sheet = open;
+        if (sheet) {
+          sheet.setAttribute("tuber-here", "");
+          stage = [document.querySelector("#player-container-id"), shortsVideo()?.closest(".video-playback"), shortsPlayer()]
+            .find((part) => part && !part.contains(sheet)) || null;
+        }
+      }
+      if (sheet) follow();
+    };
+    addEventListener("resize", () => { if (sheet) move(shown, 0); });
+  }
+
   // ---- The app's back button. Answers true if there was something to close inside the page. ----
   window.tuberBack = () => {
     if (location.hash.length > 1) { history.back(); return true; }
     for (const panel of document.querySelectorAll("ytm-engagement-panel, bottom-sheet-container, .dialog-container")) {
-      const style = getComputedStyle(panel);
-      if (style.visibility === "hidden" || style.display === "none" || !panel.offsetHeight) continue;
-      const close = panel.querySelector(
-        ".close-button button, .ytWebScrimHiddenButton, .bottom-sheet-overlay button, button.hidden-button");
+      const close = !panel.hasAttribute("tuber-gone") && visible(panel) && panel.querySelector(CLOSE);
       if (close) { close.click(); return true; }
     }
     return false;
@@ -506,10 +911,19 @@ if (window.top === window && !window.tuberOpen) {
   };
 
   const player = () => document.querySelector("#movie_player");
+  // The site's buttons on both sides of "play" keep to the playlist. The player itself knows nothing
+  // of it: asked for the next video, it goes to one that is suggested.
+  const button = (action) => {
+    if (ROLE !== "watch") return null;
+    const one = document.querySelectorAll(".player-middle-controls-prev-next-button")[action === "next" ? 1 : 0];
+    return one?.getAttribute("aria-disabled") === "true" ? null : one;
+  };
+  const has = (action) => !!handlers[action + "track"] || !!button(action);
   // A silent video counts only where one is watched; elsewhere it is a preview.
   const usable = (element) => element && element.isConnected && element.currentSrc && !waiting
     && !element.closest("ytm-video-preview") && (ROLE !== "lists" || !element.muted);
   let queued = 0;
+  let around = "";   // whether there is a next and a previous one, as last sent
   function report() {
     if (!queued) queued = setTimeout(send, 60);
   }
@@ -522,17 +936,19 @@ if (window.top === window && !window.tuberOpen) {
     }
     if (!sent && media.paused) return;   // nothing has played yet
     sent = true;
+    tellQuality();   // it may just have been changed in the player's menu
     const id = idOf(new URL(location.href));
-    const list = new URLSearchParams(location.search).has("list");
+    const live = player()?.getVideoData?.()?.isLive;   // then it says an hour more than there is
+    around = [has("next"), has("previous")].join();
     post({ media: {
       active: true,
       playing: !media.paused && !media.ended,
       title: metadata?.title || document.title.replace(/ - YouTube$/, ""),
       artist: metadata?.artist || "",
       artwork: id ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : "",
-      next: !!handlers.nexttrack || (ROLE === "watch" && !!player()?.nextVideo),
-      previous: !!handlers.previoustrack || (ROLE === "watch" && list && !!player()?.previousVideo),
-      duration: Number.isFinite(media.duration) ? media.duration : 0,
+      next: has("next"),
+      previous: has("previous"),
+      duration: !live && Number.isFinite(media.duration) ? media.duration : 0,
       position: media.currentTime,
       rate: media.playbackRate,
       width: media.videoWidth || 0,
@@ -550,19 +966,79 @@ if (window.top === window && !window.tuberOpen) {
       report();
     }, true);
   }
-  setInterval(() => { if (sent && !usable(media)) report(); }, 3000);
+  setInterval(() => {
+    if (sent && (!usable(media) || around !== [has("next"), has("previous")].join())) report();
+  }, 3000);
 
   window.tuberMedia = (action, seconds) => {
-    if (action === "next") {
-      if (handlers.nexttrack) handlers.nexttrack({ action: "nexttrack" }); else player()?.nextVideo?.();
-    } else if (action === "previous") {
-      if (handlers.previoustrack) handlers.previoustrack({ action: "previoustrack" }); else player()?.previousVideo?.();
+    if (action === "next" || action === "previous") {
+      const handler = handlers[action + "track"];
+      if (handler) handler({ action: action + "track" }); else button(action)?.click();
     } else if (action === "pause") {
+      resume = false;
       for (const element of document.querySelectorAll("video, audio")) element.pause();
     } else if (!media) return;
     else if (action === "play") media.play().catch(() => {});
     else if (action === "seek") media.currentTime = seconds;
   };
+
+  // ---- Speed, repeating and filling the screen, for videos ----
+  if (ROLE === "watch") {
+    // An advertisement is shown in the same place, before the video. None of this is for it.
+    const advert = () => !!player()?.classList.contains("ad-showing");
+
+    // A video starts with the speed that was chosen in the app; the player's own menu then has the say.
+    let speed = SPEED;
+    let paced = "";
+    const pace = (always) => {
+      if (!media || !always && speed === 1 || advert()) return;
+      const it = player();
+      const data = it?.getVideoData?.() || {};
+      const id = data.video_id || idOf(new URL(location.href));
+      if (!always && paced === id) return;
+      paced = id;
+      const now = data.isLive ? 1 : speed;
+      if (it?.setPlaybackRate) it.setPlaybackRate(now);
+      if (media.playbackRate !== now) media.playbackRate = now;
+    };
+    window.tuberSpeed = (rate) => { speed = rate; pace(true); };
+
+    let repeat = REPEAT;
+    const loop = () => {
+      const now = repeat && !advert();
+      if (media instanceof HTMLVideoElement && media.loop !== now) media.loop = now;
+    };
+    window.tuberRepeat = (on) => { repeat = on; loop(); };
+    for (const type of ["loadedmetadata", "playing", "timeupdate"]) {
+      document.addEventListener(type, () => { pace(false); loop(); }, true);
+    }
+    // Should it end all the same, it starts over before the site hears of it.
+    addEventListener("ended", (event) => {
+      if (!repeat || event.target !== media || advert()) return;
+      event.stopImmediatePropagation();
+      media.currentTime = 0;
+      media.play().catch(() => {});
+    }, true);
+
+    // Two fingers in full screen: the picture grows until there are no bars left beside it.
+    let filled = false;
+    const fill = (ms) => {
+      const video = media instanceof HTMLVideoElement ? media : null;
+      if (!video) return;
+      const { offsetWidth: w, offsetHeight: h, videoWidth, videoHeight, style } = video;
+      let size = 1;
+      if (filled && document.fullscreenElement && w && h && videoWidth) {
+        const fits = Math.min(w / videoWidth, h / videoHeight);   // the site may leave bars within the element, too
+        size = Math.max(innerWidth / (videoWidth * fits), innerHeight / (videoHeight * fits));
+        if (size > 2) size = 1;   // too little would be left of a tall video
+      }
+      style.transition = ms ? `transform ${ms}ms ease-out` : "";
+      style.transform = size > 1.005 ? `scale(${size})` : "";
+    };
+    window.tuberFill = (on) => { if (filled !== on) { filled = on; fill(200); } };
+    for (const type of ["fullscreenchange", "resize"]) addEventListener(type, () => { fill(0); later(300, () => fill(0)); });
+    document.addEventListener("loadedmetadata", () => later(0, () => fill(0)), true);
+  }
 
   // ---- Sharing with the phone's own choice of apps ----
   // The site asks its server for the link and lists a few services; the link goes to the app instead.
@@ -608,13 +1084,14 @@ if (window.top === window && !window.tuberOpen) {
     document.body.append(box);
   };
 
-  // ---- The picture of the account, for the app's bar ----
-  let face = "";
-  const showFace = () => {
-    const now = document.querySelector('ytm-pivot-bar-renderer img[src*="ggpht.com"], ytm-pivot-bar-renderer img[src*="googleusercontent.com"]')?.src || "";
-    if (now === face) return;
-    face = now;
-    post({ face });
+  // ---- The first videos of a list can be seen: from now on the app may load its other pages ----
+  let shown = false;
+  const tellShown = () => {
+    if (shown || !document.querySelector('ytm-browse a[href^="/watch"], ytm-search a[href^="/watch"]')) return;
+    shown = true;
+    // Those would use the same thread, so not before this page has drawn itself and has time to spare.
+    const idle = window.requestIdleCallback || ((work) => later(300, work));
+    requestAnimationFrame(() => idle(() => post({ shown }), { timeout: 5000 }));
   };
 
   // ---- The app's navigation bar ----
@@ -650,7 +1127,7 @@ if (window.top === window && !window.tuberOpen) {
     const now = getComputedStyle(document.documentElement).backgroundColor;
     if (now === color || !/^rgb\(/.test(now)) return;
     color = now;
-    post({ color: now.match(/\d+/g).slice(0, 3).map(Number) });
+    post({ color: now.match(/\d+/g).slice(0, 3).map(Number), chosen: chosenLook() !== "" });
   }
 
   // Where the picture is, as parts of the page's width.
@@ -671,17 +1148,17 @@ if (window.top === window && !window.tuberOpen) {
     const OTHERS = "ytm-engagement-panel, [role=dialog], .dialog-container, ytm-menu, input, textarea, [contenteditable=true]";
     let pull = null;
     const place = (way, ms) => {
-      const { player, page, shade, height } = pull;
-      for (const part of [player, page, shade]) part.style.transition = ms ? `transform ${ms}ms ease-out` : "none";
+      const { player, pages, shade, height } = pull;
+      for (const part of [player, shade, ...pages]) part.style.transition = ms ? `transform ${ms}ms ease-out` : "none";
       player.style.transform = `translateY(${way / 2}px)`;
-      page.style.transform = `translateY(${way}px)`;
+      for (const page of pages) page.style.transform = `translateY(${way}px)`;
       // It hangs from the upper edge of the screen down to the page.
       shade.style.transform = `translateY(${-way / 2}px) scaleY(${(height + way) / 100})`;
     };
     const tidy = () => {
       if (!pull) return;
       pull.shade?.remove();
-      for (const part of [pull.player, pull.page]) part.style.transform = part.style.transition = "";
+      for (const part of [pull.player, ...pull.pages]) part.style.transform = part.style.transition = "";
       pull = null;
     };
     addEventListener("touchstart", (event) => {
@@ -693,7 +1170,8 @@ if (window.top === window && !window.tuberOpen) {
         || document.fullscreenElement || scrollY > 1 || event.target.closest?.(OTHERS)) return;
       const area = player.getBoundingClientRect();
       if (area.height < 60 || touch.clientY < area.top + area.height * .82) return;
-      pull = { player, page, height: area.bottom, x: touch.clientX, y: touch.clientY, on: false, way: 0, track: [] };
+      const pages = inPage ? [page, inPage] : [page];
+      pull = { player, pages, height: area.bottom, x: touch.clientX, y: touch.clientY, on: false, way: 0, track: [] };
     }, { capture: true, passive: true });
     addEventListener("touchmove", (event) => {
       if (!pull || pull.over) return;
@@ -758,11 +1236,12 @@ if (window.top === window && !window.tuberOpen) {
     new MutationObserver(tint).observe(document.documentElement, { attributes: true });
     let busy = false;
     let sizes = null;
-    const look = () => {
+    const check = () => {
       busy = false;
       closeInvitation();
-      if (ROLE === "lists") { invite(); showFace(); }
+      if (ROLE === "lists") { tellShown(); invite(); } else watchSheets();
       if (ROLE !== "watch") return;
+      showTitle();
       const area = document.querySelector("#player-container-id");
       if (area && area !== sizes?.area) {
         sizes?.observer.disconnect();
@@ -773,12 +1252,15 @@ if (window.top === window && !window.tuberOpen) {
     new MutationObserver(() => {
       if (busy) return;
       busy = true;
-      later(120, look);
+      later(120, check);
     }).observe(document.body, { childList: true, subtree: true });
-    look();
+    check();
     if (ROLE === "watch" && location.pathname === "/watch") ready(new URL(location.href), turn);
   };
-  if (location.hostname === "m.youtube.com") post({ alive: true });
+  if (location.hostname === "m.youtube.com") {
+    post({ alive: true });
+    tellQuality();
+  }
   if (document.readyState === "loading") addEventListener("DOMContentLoaded", start); else start();
   addEventListener("load", tint);
   addEventListener("pageshow", (event) => { if (event.persisted) { color = ""; tint(); } });

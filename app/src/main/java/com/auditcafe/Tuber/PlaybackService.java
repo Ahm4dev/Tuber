@@ -5,16 +5,9 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
-import android.content.BroadcastReceiver;
-import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
 import android.graphics.drawable.Icon;
-import android.media.AudioManager;
-import android.media.MediaMetadata;
-import android.media.session.MediaSession;
-import android.media.session.PlaybackState;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
@@ -24,8 +17,8 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * Keeps the app alive while something plays, and puts the controls in the notification, on the
- * lock screen and on headset buttons. The WebView itself pauses for calls and other players.
+ * Keeps the app alive while a video plays, and puts its controls in the notification and on the lock screen.
+ * Shorts have none of this, as they stop when they are out of sight.
  */
 public class PlaybackService extends Service {
     private static final String CHANNEL = "playback";
@@ -37,19 +30,12 @@ public class PlaybackService extends Service {
     private static final String PREVIOUS = "com.auditcafe.Tuber.PREVIOUS";
     private static final String CLOSE = "com.auditcafe.Tuber.CLOSE";
 
+    private final Runnable listener = this::update;
     private Playback playback;
-    private MediaSession session;
+    private Controls controls;
     private PowerManager.WakeLock wakeLock;
     private boolean awake;
-    private List<Object> described;   // what the metadata says at present
-    private List<Object> notified;    // and the notification
-
-    private final BroadcastReceiver unplugged = new BroadcastReceiver() {
-        @Override
-        public void onReceive(Context context, Intent intent) {
-            run(PAUSE);
-        }
-    };
+    private List<Object> notified;   // what the notification says at present
 
     @Override
     public void onCreate() {
@@ -58,31 +44,14 @@ public class PlaybackService extends Service {
         getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(
                 CHANNEL, getString(R.string.channel_playback), NotificationManager.IMPORTANCE_LOW));
 
-        session = new MediaSession(this, "Tuber");
-        session.setSessionActivity(openApp());
-        session.setCallback(new MediaSession.Callback() {
-            @Override public void onPlay() { run(PLAY); }
-            @Override public void onPause() { run(PAUSE); }
-            @Override public void onStop() { run(CLOSE); }
-            @Override public void onSkipToNext() { run(NEXT); }
-            @Override public void onSkipToPrevious() { run(PREVIOUS); }
-            @Override public void onSeekTo(long ms) {
-                playback.command("seek", ms / 1000.0);
-            }
-        });
-        session.setActive(true);
+        controls = new Controls(this, () -> run(CLOSE));
 
         wakeLock = getSystemService(PowerManager.class)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "tuber:playback");
         wakeLock.setReferenceCounted(false);
 
-        // System broadcast, so it arrives although the receiver is not exported.
-        IntentFilter noisy = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(unplugged, noisy, RECEIVER_NOT_EXPORTED);
-        else registerReceiver(unplugged, noisy);
-
         showNotification();   // at once: should playback end before onStartCommand, Android would call it a crash
-        playback.listener = this::update;
+        if (playback.listener == null) playback.listener = listener;
     }
 
     @Override
@@ -106,18 +75,22 @@ public class PlaybackService extends Service {
 
     @Override
     public void onDestroy() {
-        playback.listener = null;
-        unregisterReceiver(unplugged);
+        if (playback.listener == listener) playback.listener = null;
+        controls.close();
         wakeLock.release();
-        session.release();
         super.onDestroy();
     }
 
+    /** Whether there is still a video for it. If not, it ends; the next one may then start another at once. */
+    private boolean needed() {
+        if (playback.isActive() && playback.lasting) return true;
+        if (playback.listener == listener) playback.listener = null;
+        stopSelf();
+        return false;
+    }
+
     private void run(String action) {
-        if (!playback.isActive()) {
-            stopSelf();
-            return;
-        }
+        if (!needed()) return;
         switch (action) {
             case PLAY -> playback.command("play", 0);
             case PAUSE -> playback.command("pause", 0);
@@ -132,10 +105,7 @@ public class PlaybackService extends Service {
     }
 
     private void update() {
-        if (!playback.isActive()) {
-            stopSelf();
-            return;
-        }
+        if (!needed()) return;
         if (playback.playing) {
             wakeLock.acquire();
             awake = true;
@@ -144,41 +114,13 @@ public class PlaybackService extends Service {
             wakeLock.acquire(GAP_MS);   // the next video has to load, with the screen off as well
         }
 
-        describe();
-
-        long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
-                | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_STOP;
-        if (playback.duration > 0) actions |= PlaybackState.ACTION_SEEK_TO;
-        if (playback.canNext) actions |= PlaybackState.ACTION_SKIP_TO_NEXT;
-        if (playback.canPrevious) actions |= PlaybackState.ACTION_SKIP_TO_PREVIOUS;
-        session.setPlaybackState(new PlaybackState.Builder()
-                .setActions(actions)
-                .setState(playback.playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
-                        playback.positionMs, playback.playing ? (float) playback.rate : 0f,
-                        playback.positionTime)
-                .build());
-        // Both carry a picture to other processes, and the page has something to say several times for each video.
-        List<Object> now = Arrays.asList(title(), playback.artist, playback.artwork, playback.playing,
+        controls.update();
+        // It carries a picture to another process, and the page has something to say several times for each video.
+        List<Object> now = Arrays.asList(controls.title(), playback.artist, playback.artwork, playback.playing,
                 playback.canNext, playback.canPrevious);
         if (now.equals(notified)) return;
         notified = now;
         getSystemService(NotificationManager.class).notify(NOTIFICATION, notification());
-    }
-
-    private void describe() {
-        List<Object> now = Arrays.asList(title(), playback.artist, playback.artwork, playback.duration);
-        if (now.equals(described)) return;
-        described = now;
-        MediaMetadata.Builder metadata = new MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE, title())
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, playback.artist);
-        if (playback.duration > 0 && !Double.isInfinite(playback.duration)) {
-            metadata.putLong(MediaMetadata.METADATA_KEY_DURATION, (long) (playback.duration * 1000));
-        }
-        if (playback.artwork != null) {
-            metadata.putBitmap(MediaMetadata.METADATA_KEY_ART, playback.artwork);
-        }
-        session.setMetadata(metadata.build());
     }
 
     private void showNotification() {
@@ -203,15 +145,15 @@ public class PlaybackService extends Service {
         return new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setColor(getColor(R.color.mark))
-                .setContentTitle(title())
+                .setContentTitle(controls.title())
                 .setContentText(playback.artist)
                 .setLargeIcon(playback.artwork)
-                .setContentIntent(openApp())
+                .setContentIntent(Controls.openApp(this))
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setOngoing(playback.playing)
                 .setActions(buttons.toArray(new Notification.Action[0]))
                 .setStyle(new Notification.MediaStyle()
-                        .setMediaSession(session.getSessionToken())
+                        .setMediaSession(controls.token())
                         .setShowActionsInCompactView(main, last))
                 .build();
     }
@@ -220,15 +162,5 @@ public class PlaybackService extends Service {
         PendingIntent intent = PendingIntent.getService(this, 0,
                 new Intent(this, PlaybackService.class).setAction(action), PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Action.Builder(Icon.createWithResource(this, icon), getString(label), intent).build();
-    }
-
-    private PendingIntent openApp() {
-        return PendingIntent.getActivity(this, 0,
-                new Intent(this, MainActivity.class).setAction(Intent.ACTION_MAIN), PendingIntent.FLAG_IMMUTABLE);
-    }
-
-    private String title() {
-        return playback.title != null && !playback.title.isEmpty()
-                ? playback.title : getString(R.string.playing);
     }
 }

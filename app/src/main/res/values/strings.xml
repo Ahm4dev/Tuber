@@ -33,8 +33,12 @@
     <string name="blocker_failed">That did not work. Check your connection and try again.</string>
     <string name="blocker_fetching">Downloading %1$s…</string>
     <string name="blocker_chosen">Ad blocker: %1$s</string>
+    <string name="video_quality">Video quality</string>
     <string name="shorts_quality">Shorts quality</string>
     <string name="quality_auto">Automatic</string>
     <string name="quality_best">Highest available</string>
+    <string name="speed">Playback speed</string>
+    <string name="speed_normal">Normal</string>
+    <string name="repeat">Repeat video</string>
     <string name="webview">Update the page engine</string>
 </resources>

@@ -44,6 +44,8 @@ class Playback {
 
     /** The app is out of sight. */
     boolean hidden;
+    /** What plays may go on then: a video, but not Shorts. That takes a service and its notification. */
+    boolean lasting;
     boolean playing;
     String title;
     String artist;
@@ -57,7 +59,7 @@ class Playback {
     int videoWidth;
     int videoHeight;
 
-    /** The running service, which wants to hear about changes. */
+    /** The running service, or what stands in for it with Shorts, which wants to hear about changes. */
     Runnable listener;
     /** The window, which shows the small player. */
     Runnable window;
@@ -93,7 +95,9 @@ class Playback {
         changed();
     }
 
-    void report(JSONObject state) {
+    void report(JSONObject state, boolean lasting) {
+        if (active && lasting != this.lasting) end();   // a video after a Short, or the other way round
+        this.lasting = lasting;
         handler.removeCallbacks(giveUp);
         if (!state.optBoolean("active")) {
             if (!active) return;
@@ -114,15 +118,27 @@ class Playback {
         positionTime = SystemClock.elapsedRealtime();
         videoWidth = state.optInt("width");
         videoHeight = state.optInt("height");
-        loadArtwork(state.optString("artwork"));
+        if (lasting) loadArtwork(state.optString("artwork"));
         changed();
-        if (playing && listener == null) {
+        if (!playing || listener != null) return;
+        if (lasting) {
             try {
                 context.startForegroundService(new Intent(context, PlaybackService.class));
             } catch (IllegalStateException e) {
                 // Android 12+ refuses this when playback begins while the app is not visible.
                 Log.w("Tuber", "Playback service not started", e);
             }
+        } else {
+            Controls controls = new Controls(context, () -> command("pause", 0));
+            listener = () -> {
+                if (active) {
+                    controls.update();
+                } else {
+                    controls.close();
+                    listener = null;
+                }
+            };
+            listener.run();
         }
     }
 

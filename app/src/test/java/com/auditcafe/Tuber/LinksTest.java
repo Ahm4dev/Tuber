@@ -1,0 +1,31 @@
+package com.auditcafe.Tuber;
+
+import static org.junit.Assert.assertEquals;
+
+import org.junit.Test;
+
+public class LinksTest {
+    @Test
+    public void theSiteIsToldWhetherThePhoneIsDark() {
+        assertEquals("f6=40000000", Links.settings(null, true));
+        assertEquals("f6=0", Links.settings("", false));
+        assertEquals("f6=40000000&tz=Asia.Riyadh", Links.settings("PREF=tz=Asia.Riyadh; VISITOR_INFO1_LIVE=x", true));
+        assertEquals("f6=0&tz=Asia.Riyadh", Links.settings("YSC=1; PREF=f6=40000000&tz=Asia.Riyadh", false));
+    }
+
+    /** Above all the look that was chosen on the site: 80000 is light, 400 is dark. */
+    @Test
+    public void whatWasChosenOnTheSiteStays() {
+        assertEquals("f6=40080000&al=en&f7=100", Links.settings("PREF=al=en&f6=80000&f7=100", true));
+        assertEquals("f6=80000&al=en&f7=100", Links.settings("PREF=al=en&f6=40080000&f7=100", false));
+        assertEquals("f6=400", Links.settings("SID=a; PREF=f6=40000400", false));
+        assertEquals("f6=40000400", Links.settings("PREF=f6=40000400; NOTPREF=f6=1", true));
+    }
+
+    @Test
+    public void nothingElseIsTakenForTheCookie() {
+        assertEquals("f6=40000000", Links.settings("XPREF=f6=80000&al=en", true));
+        assertEquals("f6=40000000&al=en", Links.settings("PREF=f6=broken&al=en", true));
+        assertEquals("f6=40000000", Links.settings("PREF=", true));
+    }
+}

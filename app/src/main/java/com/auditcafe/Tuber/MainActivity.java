@@ -7,7 +7,6 @@ import android.app.ActivityManager;
 import android.app.PictureInPictureParams;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -29,6 +28,7 @@ import android.provider.Settings;
 import android.util.Log;
 import android.util.Rational;
 import android.view.Display;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -69,6 +69,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.IntConsumer;
 
 /**
  * The one window of the app. Lists, Shorts and the video being watched are three pages that stay
@@ -104,7 +105,9 @@ public class MainActivity extends Activity {
     private boolean darkTop;
     private boolean typing;
     private long lastTouch = -10_000;
+    private long putOffSince;         // when pages were to be made ready, but fingers were on the screen; 0 for not
     private boolean started;
+    private boolean inFront;          // no other app is above this one
     private boolean gone;
     private boolean roomy;            // enough memory to keep pages ready
     private boolean inShorts;
@@ -113,9 +116,12 @@ public class MainActivity extends Activity {
     private boolean shortsBehind;     // a list was opened from Shorts, which "back" returns to
     private int shortsDepth;          // where the lists were in their history at that time
     private boolean signingIn;
+    private String account;           // what the cookie of the one signed in was, empty for none
     private int listTab = NavBar.HOME;
     private boolean noScripts;        // an old WebView: scripts are added once a page has begun
+    private boolean lookChosen;       // dark or light was chosen on the site, which then does not follow the phone
     private String watching = "";     // the video last asked for
+    private long coveredAt;           // since when its page is hidden behind its picture
     private String nextWatch;         // to be opened as soon as the page for it can
     private JSONObject nextEndpoint;
     private View fullscreen;
@@ -204,17 +210,50 @@ public class MainActivity extends Activity {
         });
         mark.animate().scaleX(1.08f).scaleY(1.08f).setDuration(1600).start();
         root.postDelayed(this::hideCover, 25_000);
-        lists.loadUrl(lastPage());
-        if (state != null) {
-            place = state.getString("place");   // a link was already followed, before the window was made anew
-        } else if ((getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
-            openFrom(getIntent());
+        tellLook();
+        boolean fresh = state == null;   // or else the window is made anew, and a link was already followed
+        if (!fresh) place = state.getString("place");
+        String first = !fresh ? place : (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
+                ? requestedUrl(getIntent()) : null;
+        if (first == null || Links.kind(Links.mobile(Uri.parse(first))) == Links.Kind.LIST) {
+            lists.loadUrl(lastPage());
+        } else {   // the video comes first; loading the list behind it as well would keep it waiting
+            lists.at(lastPage());
+            lists.stale = true;
+            root.postDelayed(needLists, 15_000);
         }
+        if (fresh && first != null) openFrom(getIntent());
     }
+
+    /** Loads the list, should that have been put off for what the app was opened with. */
+    private final Runnable needLists = () -> {
+        if (lists.loadedAt == 0) lists.loadUrl(lists.url);
+    };
+
+    /** Loads the list anew once it is in sight again, should its look or the blocker have changed meanwhile. */
+    private final Runnable renewLists = () -> {
+        if (lists.stale && front() == lists && !typing && !signingIn
+                && Links.isSite(Uri.parse(lists.url))) reload(lists);
+    };
 
     private boolean night() {
         return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    /**
+     * Lets the site know that the phone has become dark or light since the last time, before it is asked for a page.
+     *
+     * @return whether that was so
+     */
+    private boolean tellLook() {
+        String now = night() ? "dark" : "light";
+        if (now.equals(app.prefs().getString("look_told", ""))) return false;
+        CookieManager cookies = CookieManager.getInstance();
+        cookies.setCookie(Links.HOME, "PREF=" + Links.settings(cookies.getCookie(Links.HOME), night())
+                + "; Domain=.youtube.com; Path=/; Secure; Max-Age=31536000");
+        app.prefs().edit().putString("look_told", now).apply();
+        return true;
     }
 
     // ---- Coming back after Android has closed the app, or its pages, to have the memory ----
@@ -246,6 +285,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        inFront = true;
+        seeShorts();
         // A window that is made anew out of sight passes through here too; nothing may be heard of it.
         if (place != null) root.post(() -> {
             if (!started || place == null) return;
@@ -304,9 +345,10 @@ public class MainActivity extends Activity {
             case WATCH -> "watch";
         };
         String css = asset("app.css") + "\n" + app.blocker.css();
+        if (page == shorts) css += ":root{--tuber-top:" + statusDp() + "px}";
         return "(() => {\nconst ROLE = '" + role + "', BLOCKING = " + (app.blocker.chosen() != Blocker.Kind.NONE)
-                + ", QUALITY = " + shortsQuality() + ", HOLD = " + !app.prefs().getBoolean("light_at_night", false)
-                + ", CSS = " + JSONObject.quote(css + (page == shorts ? ":root{--tuber-top:" + statusDp() + "px}" : "")) + ";\n"
+                + ", QUALITY = " + shortsQuality() + ", SPEED = " + speed() + ", REPEAT = " + repeat()
+                + ", CSS = " + JSONObject.quote(css) + ";\n"
                 + asset("page.js") + "\n})();";
     }
 
@@ -364,6 +406,17 @@ public class MainActivity extends Activity {
         return Math.round(statusHeight / getResources().getDisplayMetrics().density);
     }
 
+    /** Whether another account is in use than the last time, or none. The cookie is all that says so. */
+    private boolean accountChanged() {
+        String cookies = CookieManager.getInstance().getCookie(Links.HOME);
+        java.util.regex.Matcher found = java.util.regex.Pattern.compile("(?:^|; )LOGIN_INFO=([^;]*)")
+                .matcher(cookies == null ? "" : cookies);
+        String now = found.find() ? found.group(1) : "";
+        boolean changed = account != null && !account.equals(now);
+        account = now;
+        return changed;
+    }
+
     private void needShorts() {
         if (shorts != null) return;
         shorts = new PageView(this, null);
@@ -376,19 +429,26 @@ public class MainActivity extends Activity {
 
     /** Loads the other pages while nothing else goes on, so that they open at once later. */
     private final Runnable prepare = () -> {
-        if (!roomy || !started || signingIn || playback.playing || !Links.isSite(Uri.parse(lists.url))
-                || lists.failedUrl != null) return;
-        // All pages share one thread, so loading one would make the scrolling of another stutter.
-        if (watch != null && SystemClock.elapsedRealtime() - lastTouch < 3000) {
-            prepareSoon(3000);
+        if (!roomy || !started || signingIn || playback.playing || player.state() == PlayerLayout.State.OPEN
+                || !Links.isSite(Uri.parse(lists.url)) || lists.failedUrl != null || lists.loadedAt == 0) return;
+        // All pages share one thread, so loading one holds up any other that is loading: one at a time, and
+        // what is on the screen comes first. This is called again as soon as a page is there.
+        for (PageView page : pages()) if (page.loading) return;
+        // It would make scrolling stutter too. Only the first video is not put off for long, as it is
+        // most likely what comes next.
+        long now = SystemClock.elapsedRealtime();
+        if (putOffSince == 0) putOffSince = now;
+        long quiet = watch != null ? 3000 : now - putOffSince < 5000 ? 900 : 0;
+        if (now - lastTouch < quiet) {
+            prepareSoon(quiet);
             return;
         }
+        putOffSince = 0;
         if (watch == null || watch.stale && player.state() == PlayerLayout.State.CLOSED) {
             needWatch();
             watch.onResume();
             watching = "";
-            watch.loadUrl(Links.HOME);
-            prepareSoon(6000);
+            watch.loadUrl(Links.LIGHT);
         } else if (!saving() && !inShorts && !shortsBehind && (shorts == null || !shorts.waiting || shorts.stale)
                 && !noScripts && WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) {
             needShorts();
@@ -398,6 +458,16 @@ public class MainActivity extends Activity {
             shorts.waiting = true;
         }
     };
+
+    /** Ready and out of sight, the page for videos stops drawing and running its clocks until it is wanted. */
+    private final Runnable rest = () -> {
+        if (watch != null && player.state() == PlayerLayout.State.CLOSED) watch.onPause();
+    };
+
+    private void restSoon() {
+        root.removeCallbacks(rest);
+        root.postDelayed(rest, 1500);
+    }
 
     /** Whether the user asked the phone to be careful with data or the battery. */
     private boolean saving() {
@@ -410,6 +480,21 @@ public class MainActivity extends Activity {
     public void onUserInteraction() {
         super.onUserInteraction();
         lastTouch = SystemClock.elapsedRealtime();
+    }
+
+    /** The keys of a headset or keyboard are for the video; the page that has the focus would swallow them. */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        switch (event.getKeyCode()) {
+            case KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                 KeyEvent.KEYCODE_MEDIA_STOP, KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                getSystemService(AudioManager.class).dispatchMediaKeyEvent(event);
+                return true;
+            }
+            default -> {
+                return super.dispatchKeyEvent(event);
+            }
+        }
     }
 
     private void prepareSoon(long ms) {
@@ -476,7 +561,6 @@ public class MainActivity extends Activity {
                 && (endpoint != null || uri.getQueryParameter("t") == null)   // a link to a certain moment
                 && !watch.stale && watch.failedUrl == null && Links.isSite(Uri.parse(watch.url))
                 && id.equals(Uri.parse(watch.url).getQueryParameter("v"));
-        if (inShorts) pause(shorts);
         if (same) {
             player.open();
             watch.run("window.tuberMedia?.('play')");
@@ -485,6 +569,7 @@ public class MainActivity extends Activity {
         pause(watch);
         watching = id == null ? "" : id;
         player.cover();
+        coveredAt = SystemClock.elapsedRealtime();
         player.show("", "", true, 0);
         player.open();
         if (id != null && id.matches("[\\w-]{6,20}")) {
@@ -493,7 +578,7 @@ public class MainActivity extends Activity {
             });
         }
         // Loaded by its own address, the page would come with ads and wait for them, so it always
-        // begins at the home page and goes on from there.
+        // begins at another page and goes on from there.
         boolean usable = watch.failedUrl == null && !watch.stale && Links.isSite(Uri.parse(watch.url));
         if (usable && watch.alive) {
             nextWatch = null;
@@ -502,13 +587,23 @@ public class MainActivity extends Activity {
             nextWatch = uri.toString();
             nextEndpoint = endpoint;
             boolean loading = usable && SystemClock.elapsedRealtime() - watch.loadedAt < 10_000;
-            if (!loading) watch.loadUrl(Links.HOME);
+            if (!loading) watch.loadUrl(Links.LIGHT);
         }
-        root.removeCallbacks(uncover);
-        root.postDelayed(uncover, 12_000);
+        uncoverIn(12_000);
     }
 
-    private final Runnable uncover = () -> player.uncover();
+    /** Should the page never say that the video is there. Until it has got to it, it shows something else. */
+    private final Runnable uncover = () -> {
+        Uri at = Uri.parse(watch == null ? "" : watch.url);
+        boolean there = watching.isEmpty() || !Links.isSite(at) || watching.equals(at.getQueryParameter("v"));
+        if (there || SystemClock.elapsedRealtime() - coveredAt > 40_000) player.uncover();
+        else uncoverIn(3000);
+    };
+
+    private void uncoverIn(long ms) {
+        root.removeCallbacks(uncover);
+        root.postDelayed(uncover, ms);
+    }
 
     /** @param address null for new ones */
     private void openShorts(String address) {
@@ -551,7 +646,9 @@ public class MainActivity extends Activity {
         inShorts = false;
         shortsBehind = comeBack;
         showShorts(false);   // first of all, as this is what the finger waits for
-        pause(shorts);
+        needLists.run();
+        root.postDelayed(renewLists, 300);
+        seeShorts();
         if (playing == shorts) stopPlaying();
         if (!comeBack && !noScripts && shorts.failedUrl == null
                 && WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) {
@@ -572,8 +669,19 @@ public class MainActivity extends Activity {
         shorts.onResume();
         showShorts(true);
         progress.setVisibility(View.GONE);
-        shorts.run("document.querySelector('video')?.play().catch(() => {})");
+        seeShorts();
+        if (player.state() == PlayerLayout.State.CLOSED) {
+            shorts.run("document.querySelector('video')?.play().catch(() => {})");
+        }
         update();
+    }
+
+    /** Shorts play only while they can be seen. As soon as that is so again, those that were playing go on. */
+    private void seeShorts() {
+        if (shorts == null) return;
+        boolean seen = inFront && inShorts && player.state() != PlayerLayout.State.OPEN;
+        boolean goOn = player.state() == PlayerLayout.State.CLOSED;   // or else a video plays above them
+        shorts.run("window.tuberSeen?.(" + seen + "," + goOn + ")");
     }
 
     private void pause(PageView page) {
@@ -675,6 +783,7 @@ public class MainActivity extends Activity {
             }
             if (message.has("alive")) {
                 page.alive = true;
+                if (page == shorts) seeShorts();   // the app may have been left while they were loading
                 if (page == watch && nextWatch != null) {
                     String address = nextWatch;
                     nextWatch = null;
@@ -682,7 +791,10 @@ public class MainActivity extends Activity {
                 }
             }
             if (page == watch && message.has("page")) player.showPage();
-            if (page == watch && message.has("ready")) player.uncover();
+            if (page == watch && message.has("ready")) {
+                player.uncover();
+                root.postDelayed(needLists, 1000);
+            }
             JSONArray box = message.optJSONArray("box");
             if (page == watch && box != null) player.setBox((float) box.optDouble(0), (float) box.optDouble(1));
             if (page == shorts && message.has("waiting") && !inShorts) {
@@ -690,34 +802,32 @@ public class MainActivity extends Activity {
                 sleep(shorts);
                 if (!shorts.waiting) prepareSoon(3000);   // has to be loaded after all
             }
-            if (page == lists && message.has("face")) showFace(message.getString("face"));
+            if (page == lists && message.has("shown")) {
+                if (page.loading) {   // its pictures may still take a while
+                    page.loading = false;
+                    if (page == under()) progress.setVisibility(View.GONE);
+                    prepareSoon(300);
+                }
+                hideCover();
+            }
+            if (message.has("quality")) app.prefs().edit().putInt("video_quality", message.getInt("quality")).apply();
             if (message.has("share")) share(message.getString("share"));
             JSONArray rgb = message.optJSONArray("color");
             if (rgb != null && rgb.length() == 3 && page != shorts) {   // black is right around those
                 page.color = Color.rgb(rgb.optInt(0) & 255, rgb.optInt(1) & 255, rgb.optInt(2) & 255);
                 page.setBackgroundColor(page.color);
                 if (page == lists) {
-                    boolean dark = new Palette(page.color).dark;
-                    SharedPreferences.Editor prefs = app.prefs().edit().putInt(dark ? "page_night" : "page_day", page.color);
-                    if (night() && Links.isSite(Uri.parse(page.url))) prefs.putBoolean("light_at_night", !dark);
-                    prefs.apply();
+                    lookChosen = message.optBoolean("chosen");
+                    // For the next start. A page unlike the phone that nobody chose is only late with its style sheet.
+                    if (lookChosen || new Palette(page.color).dark == night()) {
+                        app.prefs().edit().putInt(night() ? "page_night" : "page_day", page.color).apply();
+                    }
                 }
                 update();
             }
         } catch (JSONException e) {
             Log.w("Tuber", "Unreadable message", e);
         }
-    }
-
-    private String face = "";
-
-    /** The picture of the account that is signed in, in the bar; empty for none. */
-    private void showFace(String address) {
-        face = address;
-        nav.setFace(null);
-        playback.loadPicture(address, picture -> {
-            if (address.equals(face)) nav.setFace(picture);
-        });
     }
 
     /** Only one page is heard at a time: the one that began last. */
@@ -727,13 +837,19 @@ public class MainActivity extends Activity {
             playing = page;
         }
         if (page != playing) return;
-        boolean hidden = page == watch && player.state() == PlayerLayout.State.CLOSED || page == shorts && !inShorts;
+        boolean hidden = page == watch && player.state() == PlayerLayout.State.CLOSED
+                || page == shorts && !(inShorts && started);
         if (hidden) {
             if (media.optBoolean("playing")) pause(page);
             else stopPlaying();
             return;
         }
-        playback.report(media);
+        playback.report(media, page != shorts);
+    }
+
+    /** Whether what plays is to be heard after the app has been left as well. */
+    private boolean goesOn() {
+        return app.backgroundPlay() && playback.isActive() && playback.lasting;
     }
 
     private void stopPlaying() {
@@ -745,7 +861,7 @@ public class MainActivity extends Activity {
     /** Called with every change of what is playing. */
     private void showPlaying() {
         for (PageView page : pages()) {
-            page.keepAlive = page == playing && playback.playing && app.backgroundPlay();
+            page.keepAlive = page == playing && playback.playing && goesOn();
         }
         keepScreenOn();
         if (fullscreen != null && playback.videoWidth > 0) turn();   // the next one may have another shape
@@ -780,12 +896,16 @@ public class MainActivity extends Activity {
                 below.onPause();
             } else {
                 below.onResume();
+                needLists.run();
+                root.postDelayed(renewLists, 300);   // not while it moves
             }
+            seeShorts();
             if (state == PlayerLayout.State.CLOSED) {
                 pause(watch);
                 if (playing == watch) stopPlaying();
-                prepareSoon(4000);
+                restSoon();
             }
+            prepareSoon(4000);
             lists.run("window.tuberMini?.(" + (state == PlayerLayout.State.SMALL) + ")");
             update();
             showPlaying();
@@ -848,6 +968,7 @@ public class MainActivity extends Activity {
         @Override
         public void onPageStarted(WebView view, String address, Bitmap icon) {
             page.at(address);
+            page.loading = true;
             if (noScripts && page.onYouTube) {
                 page.run(app.blocker.scripts());
                 page.run(pageScript(page));
@@ -856,7 +977,7 @@ public class MainActivity extends Activity {
                 String host = Uri.parse(address).getHost();
                 if ("accounts.google.com".equals(host)) {
                     signingIn = true;
-                } else if (signingIn && Links.isSite(Uri.parse(address))) {
+                } else if (Links.isSite(Uri.parse(address)) && (accountChanged() || signingIn)) {
                     signingIn = false;
                     for (PageView other : pages()) other.stale = other != lists;
                     prepareSoon(4000);
@@ -873,7 +994,10 @@ public class MainActivity extends Activity {
             Uri uri = Uri.parse(address);
             if (page == watch) {
                 String id = Links.isSite(uri) && Links.kind(uri) == Links.Kind.WATCH ? uri.getQueryParameter("v") : null;
-                if (id != null) watching = id;
+                if (id != null) {
+                    watching = id;
+                    uncoverIn(10_000);
+                }
             } else if (page == lists && Links.isSite(uri) && Links.kind(uri) == Links.Kind.WATCH) {
                 // It got here by a way of its own; the list stays where it was.
                 pause(lists);
@@ -890,19 +1014,16 @@ public class MainActivity extends Activity {
 
         @Override
         public void onPageFinished(WebView view, String address) {
-            if (page == under()) progress.setVisibility(View.GONE);
             arrived(address);
-            if (page != lists) return;
-            lists.run("window.tuberMini?.(" + (player.state() == PlayerLayout.State.SMALL) + ")");
-            prepareSoon(watch == null ? 0 : 5000);
-            app.blocker.updateIfDue();
+            // The site changes its address while it is still loading, which is reported as an end as well.
+            if (view.getProgress() == 100) complete(page);
         }
 
         private void arrived(String address) {
             if (page == lists) {
-                hideCover();
                 stage.refreshDone();
-                if (watch == null) prepareSoon(700);   // what comes next is most likely a video
+                // At first there are only grey boxes, and then nothing at all, where the list is going to be.
+                root.postDelayed(MainActivity.this::hideCover, 2500);
             } else if (page == shorts && inShorts) {
                 hideCover();
             } else if (page == watch && !Links.isSite(Uri.parse(address))) {
@@ -945,6 +1066,19 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** A page is there with everything that belongs to it, so the next one may follow. */
+    private void complete(PageView page) {
+        page.loading = false;
+        if (page == under()) progress.setVisibility(View.GONE);
+        if (page == watch) restSoon();
+        if (page == shorts) root.postDelayed(needLists, 1000);
+        else prepareSoon(watch == null ? 0 : 3000);   // Shorts come last
+        if (page != lists) return;
+        hideCover();
+        lists.run("window.tuberMini?.(" + (player.state() == PlayerLayout.State.SMALL) + ")");
+        app.blocker.updateIfDue();
+    }
+
     /** The blocker chosen has changed, or has news; in effect from the next page on. */
     private final Runnable blockerChanged = this::refreshScripts;
 
@@ -952,6 +1086,7 @@ public class MainActivity extends Activity {
         @Override
         public void onProgressChanged(WebView view, int percent) {
             if (view == under()) progress.setProgress(percent);
+            if (percent == 100) complete((PageView) view);
         }
 
         @Override
@@ -1075,6 +1210,7 @@ public class MainActivity extends Activity {
 
     private void hideCover() {
         if (cover.getVisibility() != View.VISIBLE) return;
+        if (under().loading) progress.setVisibility(View.VISIBLE);
         cover.animate().alpha(0).setDuration(180).withEndAction(() -> cover.setVisibility(View.GONE)).start();
     }
 
@@ -1139,7 +1275,13 @@ public class MainActivity extends Activity {
                 .action(R.drawable.row_reload, R.string.reload, null, () -> reload(page))
                 .action(R.drawable.row_share, R.string.share, null, () -> share(Links.shareable(page.url)))
                 .action(R.drawable.row_shield, R.string.adblock, getString(app.blocker.chosen().title), this::chooseBlocker)
-                .action(R.drawable.row_quality, R.string.shorts_quality, qualityName(shortsQuality()), this::chooseQuality)
+                .action(R.drawable.row_quality, R.string.video_quality, qualityName(videoQuality()), this::chooseVideoQuality)
+                .action(R.drawable.nav_shorts, R.string.shorts_quality, qualityName(shortsQuality()), this::chooseShortsQuality)
+                .action(R.drawable.row_speed, R.string.speed, speedName(speed()), this::chooseSpeed)
+                .toggle(R.drawable.row_repeat, R.string.repeat, true, repeat(), () -> {
+                    app.prefs().edit().putBoolean("repeat", !repeat()).apply();
+                    tellWatch("window.tuberRepeat?.(" + repeat() + ")");
+                })
                 .toggle(R.drawable.row_background, R.string.background_play, true, app.backgroundPlay(), () -> {
                     app.prefs().edit().putBoolean("background_play", !app.backgroundPlay()).apply();
                     showPlaying();
@@ -1160,22 +1302,67 @@ public class MainActivity extends Activity {
         return app.prefs().getInt("shorts_quality", 0);
     }
 
+    /** The same for ordinary videos. YouTube keeps it, as the menu in its player sets it too; this is what the page last said. */
+    private int videoQuality() {
+        return app.prefs().getInt("video_quality", 0);
+    }
+
     private String qualityName(int lines) {
         return lines == 0 ? getString(R.string.quality_auto) : lines == 2160 ? getString(R.string.quality_best) : lines + "p";
     }
 
-    private void chooseQuality() {
-        Sheet sheet = new Sheet(this, palette).heading(R.string.shorts_quality);
-        for (int lines : QUALITIES) {
-            sheet.choice(qualityName(lines), lines == shortsQuality(), () -> {
-                app.prefs().edit().putInt("shorts_quality", lines).apply();
-                if (shorts != null) {
-                    shorts.run("window.tuberQuality?.(" + lines + ")");
-                    addScripts(shorts);   // for when it is loaded again
-                }
+    private void chooseShortsQuality() {
+        chooseQuality(R.string.shorts_quality, shortsQuality(), lines -> {
+            app.prefs().edit().putInt("shorts_quality", lines).apply();
+            if (shorts == null) return;
+            shorts.run("window.tuberQuality?.(" + lines + ")");
+            addScripts(shorts);   // for when it is loaded again
+        });
+    }
+
+    private void chooseVideoQuality() {
+        // Both pages can put it down for the videos to come; the one for videos also changes the present one.
+        PageView page = watch != null && watch.alive ? watch : lists;
+        chooseQuality(R.string.video_quality, videoQuality(), lines -> page.run("window.tuberQuality?.(" + lines + ")"));
+    }
+
+    private void chooseQuality(int title, int now, IntConsumer chosen) {
+        Sheet sheet = new Sheet(this, palette).heading(title);
+        for (int lines : QUALITIES) sheet.choice(qualityName(lines), lines == now, () -> chosen.accept(lines));
+        sheet.show();
+    }
+
+    private static final float[] SPEEDS = {.5f, .75f, 1, 1.25f, 1.5f, 1.75f, 2};
+
+    /** How fast videos start. What is then chosen in the player counts for that video alone. */
+    private float speed() {
+        return app.prefs().getFloat("speed", 1);
+    }
+
+    private String speedName(float speed) {
+        return speed == 1 ? getString(R.string.speed_normal)
+                : new java.text.DecimalFormat("0.##×", new java.text.DecimalFormatSymbols(java.util.Locale.US)).format(speed);
+    }
+
+    private void chooseSpeed() {
+        Sheet sheet = new Sheet(this, palette).heading(R.string.speed);
+        for (float speed : SPEEDS) {
+            sheet.choice(speedName(speed), speed == speed(), () -> {
+                app.prefs().edit().putFloat("speed", speed).apply();
+                tellWatch("window.tuberSpeed?.(" + speed + ")");
             });
         }
         sheet.show();
+    }
+
+    private boolean repeat() {
+        return app.prefs().getBoolean("repeat", false);
+    }
+
+    private void tellWatch(String script) {
+        if (watch == null) return;
+        watch.run(script);
+        addScripts(watch);   // for when it is loaded again
     }
 
     private void updateWebView(String name) {
@@ -1265,6 +1452,11 @@ public class MainActivity extends Activity {
                 setBrightness(Math.max(.01f, level));
             }
         }
+
+        @Override
+        public void onFill(boolean fill) {
+            if (watch != null) watch.run("window.tuberFill?.(" + fill + ")");
+        }
     };
 
     private void setBrightness(float value) {
@@ -1318,6 +1510,12 @@ public class MainActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration changed) {
         super.onConfigurationChanged(changed);
+        if (tellLook() && !lookChosen) {
+            // The site only looks at the phone's colours while a page loads. Shorts are always dark.
+            for (PageView page : pages()) if (page != shorts) page.stale = true;
+            renewLists.run();
+            prepareSoon(5000);
+        }
         if (fullscreen != null || Build.VERSION.SDK_INT < 30) return;
         root.removeCallbacks(showBars);
         root.postDelayed(showBars, 500);
@@ -1325,7 +1523,7 @@ public class MainActivity extends Activity {
 
     /** Whether leaving the app now turns the video into a floating window. */
     private boolean canFloat() {
-        return fullscreen != null && playback.playing && app.backgroundPlay()
+        return fullscreen != null && playback.playing && goesOn()
                 && getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
     }
 
@@ -1397,7 +1595,10 @@ public class MainActivity extends Activity {
             boolean before = works;
             works = now.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
             if (works && !before) runOnUiThread(() -> {
-                if (network == this && under().failedUrl != null) reload(under());
+                if (network != this) return;
+                if (under().failedUrl != null) reload(under());
+                if (watch != null && watch.failedUrl != null) watch.stale = true;   // made ready again
+                prepareSoon(4000);
             });
         }
 
@@ -1416,10 +1617,21 @@ public class MainActivity extends Activity {
         root.requestApplyInsets();
     }
 
+    /** Comes at once when the app is left, and onStop only when the next one is there. */
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (isInMultiWindowMode()) return;   // still to be seen, beside the other one
+        inFront = false;
+        seeShorts();
+    }
+
     @Override
     protected void onStop() {
         super.onStop();
         started = false;
+        inFront = false;
+        seeShorts();
         playback.hidden = true;
         getSystemService(ConnectivityManager.class).unregisterNetworkCallback(network);
         network = null;
@@ -1429,16 +1641,20 @@ public class MainActivity extends Activity {
                     .putLong("last_url_time", System.currentTimeMillis()).apply();
         }
         new Thread(() -> CookieManager.getInstance().flush(), "cookies").start();   // it waits for the disk
-        boolean goOn = app.backgroundPlay() && playback.isActive();
-        if (!goOn) playback.command("pause", 0);
+        boolean goOn = goesOn();
+        if (playing != null && playing == shorts) stopPlaying();   // they are paused already
+        else if (!goOn) playback.command("pause", 0);
         for (PageView page : pages()) if (!goOn || page != playing) page.onPause();
     }
 
     @Override
     protected void onDestroy() {
         root.removeCallbacks(prepare);
+        root.removeCallbacks(rest);
         root.removeCallbacks(tick);
         root.removeCallbacks(uncover);
+        root.removeCallbacks(needLists);
+        root.removeCallbacks(renewLists);
         if (app.blocker.changed == blockerChanged) app.blocker.changed = null;
         if (playback.window == showPlaying) {   // not taken over by a newer window
             playback.page = null;

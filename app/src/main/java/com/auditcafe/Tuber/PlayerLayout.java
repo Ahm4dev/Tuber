@@ -1,7 +1,5 @@
 package com.auditcafe.Tuber;
 
-import android.animation.Animator;
-import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.res.ColorStateList;
@@ -65,6 +63,7 @@ public class PlayerLayout extends FrameLayout {
     private int below;             // height of the navigation bar
     private float done;            // how much was played, 0 to 1
     private ValueAnimator motion;
+    private float thrown;          // how fast the finger was when it let go, in pixels a second; 0 if none did
 
     private boolean covering;
     private int playIcon;
@@ -140,8 +139,12 @@ public class PlayerLayout extends FrameLayout {
         if (motion != null) motion.cancel();
         float fromShrink = shrink, fromAway = away, fromSide = side;
         motion = ValueAnimator.ofFloat(0, 1);
-        motion.setDuration(230);
+        // Goes on as fast as the finger was: this curve begins 3.6 times faster than it is on average.
+        float way = Math.abs(toShrink - shrink) * way() + Math.abs(toAway - away) * (getHeight() - way() * shrink)
+                + Math.abs(toSide - side);
+        motion.setDuration(thrown == 0 ? 230 : (long) Math.max(120, Math.min(260, 3600 * way / thrown)));
         motion.setInterpolator(new DecelerateInterpolator(1.8f));
+        thrown = 0;
         motion.addUpdateListener(a -> {
             float t = (float) a.getAnimatedValue();
             shrink = fromShrink + (toShrink - fromShrink) * t;
@@ -149,13 +152,12 @@ public class PlayerLayout extends FrameLayout {
             side = fromSide + (toSide - fromSide) * t;
             place();
         });
-        motion.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                content.setLayerType(LAYER_TYPE_NONE, null);
-            }
-        });
         motion.start();
+    }
+
+    /** How far down the bar is, which the page shrinks to. */
+    private float way() {
+        return Math.max(1, getHeight() - below - BAR_DP * dp);
     }
 
     /** Puts everything where {@link #shrink}, {@link #away} and {@link #side} say. */
@@ -164,7 +166,7 @@ public class PlayerLayout extends FrameLayout {
         int height = getHeight();
         if (width == 0 || height == 0) return;
         float barHeight = BAR_DP * dp;
-        float top = height - below - barHeight;             // of the bar
+        float top = way();                                  // of the bar
         float pictureTop = boxTop * width;
         float pictureHeight = Math.min(boxHeight * width, height * .8f);
         float scale = 1 + (barHeight / pictureHeight - 1) * shrink;
@@ -380,7 +382,7 @@ public class PlayerLayout extends FrameLayout {
                 }
                 if (!dragging) return true;
                 if (motion != null) motion.cancel();
-                float way = Math.max(1, getHeight() - below - BAR_DP * dp);
+                float way = way();
                 if (sideways) {
                     side = dx;
                 } else {
@@ -410,6 +412,7 @@ public class PlayerLayout extends FrameLayout {
     }
 
     private void settle(float vx, float vy) {
+        thrown = Math.abs(sideways ? vx : vy);
         if (sideways) {
             boolean gone = Math.abs(side) > getWidth() * .4f || Math.abs(vx) > fling && vx * side > 0;
             if (!gone) {

@@ -33,8 +33,12 @@
     <string name="blocker_failed">لم ينجح ذلك. تحقّق من اتصالك وحاول مجدداً.</string>
     <string name="blocker_fetching">جارٍ تنزيل %1$s…</string>
     <string name="blocker_chosen">مانع الإعلانات: %1$s</string>
+    <string name="video_quality">جودة الفيديو</string>
     <string name="shorts_quality">جودة Shorts</string>
     <string name="quality_auto">تلقائي</string>
     <string name="quality_best">الأعلى المتاحة</string>
+    <string name="speed">سرعة التشغيل</string>
+    <string name="speed_normal">عادية</string>
+    <string name="repeat">تكرار الفيديو</string>
     <string name="webview">تحديث محرك العرض</string>
 </resources>
