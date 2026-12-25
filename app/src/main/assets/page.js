@@ -69,7 +69,7 @@ if (window.top === window && !window.tuberOpen) {
 
   // ---- More of a list is fetched long before its end is reached ----
   // The site asks when the end is a tenth of a screen away; here it is eight screens, and two for pictures.
-  // Comments are asked for three screens ahead. In a sheet that has become part of the page, the screen counts.
+  // Comments are asked for three screens ahead, those of a sheet that scrolls by itself too.
   const Observer = window.IntersectionObserver;
   window.IntersectionObserver = class extends Observer {
     #callback; #options; #wide = new Map();
@@ -80,14 +80,14 @@ if (window.top === window && !window.tuberOpen) {
     }
     observe(element) {
       const { rootMargin, root } = this.#options || {};
-      const flat = ROLE === "watch" && root instanceof Element && root.closest("ytm-engagement-panel");
-      if (!flat && (rootMargin !== "10%" || root)) return super.observe(element);
+      const own = root instanceof Element && root.closest("ytm-engagement-panel") ? root : null;
+      if (!own && (rootMargin !== "10%" || root)) return super.observe(element);
       const margin = element.localName !== "ytm-continuation-item-renderer" ? "200%"
         : element.closest("ytm-engagement-panel") ? "300%" : "800%";
       let wide = this.#wide.get(margin);
       if (!wide) {
         wide = new Observer((entries) => this.#callback.call(this, entries, this),
-          { ...this.#options, root: null, rootMargin: `${margin} 10%`, scrollMargin: margin === "300%" ? "200% 0px" : "0px" });
+          { ...this.#options, root: own, rootMargin: `${margin} 10%`, scrollMargin: margin === "300%" ? "200% 0px" : "0px" });
         this.#wide.set(margin, wide);
       }
       wide.observe(element);
@@ -331,7 +331,9 @@ if (window.top === window && !window.tuberOpen) {
       }, 40);
       return;
     }
-    if (!again) inPage?.querySelector(CLOSE)?.click();   // the comments of the last video
+    if (!again) {   // the comments of the last video
+      for (const sheet of openSheets()) if (!sheet.querySelector(".engagement-panel-playlist")) sheet.querySelector(CLOSE)?.click();
+    }
     const before = again ? [] : [document.querySelector(DETAILS), document.querySelector(PROBLEM)];
     if (!endpoint && ROLE === "watch") {
       endpoint = {
@@ -619,6 +621,7 @@ if (window.top === window && !window.tuberOpen) {
   // A slow phone takes far longer for that than the site has planned.
   const moves = (sheet) => (frameOf(sheet)?.getAnimations?.() || []).length > 0;
   let sheetChanged = () => {};
+  let hold = () => {};
   const known = new WeakSet();
   const sheetWatch = new MutationObserver(() => watchSheets());
   const watchSheets = () => {
@@ -627,160 +630,141 @@ if (window.top === window && !window.tuberOpen) {
       sheetWatch.observe(document.body, { subtree: true, attributeFilter: ["engagement-panel-open", "inert"] });
     }
     for (const sheet of document.querySelectorAll("ytm-engagement-panel")) {
+      if (!known.has(sheet)) hold(sheet);
       for (const part of [sheet, frameOf(sheet)]) {
         if (!part || known.has(part)) continue;
         known.add(part);
         sheetWatch.observe(part, { attributes: true });
       }
     }
+    for (const sheet of document.querySelectorAll("ytm-engagement-panel[tuber-gone]")) if (!visible(sheet)) sheet.removeAttribute("tuber-gone");
     sheetChanged();
   };
 
-  // ---- Comments and the description of a video are part of the page ----
-  // The site lays them over the page, which has to wait beneath. Here such a sheet lies in the page and scrolls along
-  // with it: the comments right under the title and the buttons, in place of the videos below; the description right
-  // under the picture, over all of the page, as in YouTube's own app. It begins with the title, which is thus never
-  // there twice. The style sheet has the rest, by the marks that are set here.
-  let inPage = null;
+  // ---- A sheet goes down with the finger, wherever that is ----
+  // The site has it so on the heading alone. Here the list scrolls first; once it is at its top, the sheet comes along.
+  if (ROLE !== "lists") {
+    let drag = null;
+    // Whether something under the finger has yet to scroll. A conversation may begin at its lower end.
+    const scrolls = (part, sheet) => {
+      for (; part && part !== sheet; part = part.parentElement) {
+        const { overflowY, flexDirection, position } = getComputedStyle(part);
+        if (position === "fixed") return false;   // the field for a comment
+        const left = part.scrollHeight - part.clientHeight;
+        if (left < 2 || !/auto|scroll/.test(overflowY)) continue;
+        if (flexDirection === "column-reverse" ? left + part.scrollTop > 1 : part.scrollTop > 0) return true;
+      }
+      return false;
+    };
+    const above = (part, sheet) => part && part !== sheet ? Math.max(0, part.scrollTop) + above(part.parentElement, sheet) : 0;
+    const put = (frame, way, ms) => {
+      frame.style.transition = ms ? `transform ${ms}ms cubic-bezier(.2, 0, 0, 1)` : "none";
+      frame.style.transform = `translateY(${way}px)`;
+    };
+    const away = (sheet, frame) => {
+      const close = sheet.querySelector(CLOSE);
+      put(frame, frame.offsetHeight, 200);
+      later(200, () => {
+        if (!visible(sheet)) return;   // closed in another way meanwhile
+        // Whatever the site does to put it away is not to be seen any more. It has to find the sheet where it had left
+        // it, as it waits for the end of a movement that would else not take place.
+        sheet.setAttribute("tuber-gone", "");
+        put(frame, 0, 0);
+        frame.offsetHeight;   // so that this counts as its place
+        frame.style.transition = "";
+        close.click();
+        later(1500, () => {
+          if (!sheet.hasAttribute("tuber-gone")) return;
+          sheet.removeAttribute("tuber-gone");
+          if (visible(sheet)) put(frame, 0, 200);   // it is still open, or again
+        });
+      });
+    };
+    const begin = (event) => {
+      const sheet = event.currentTarget;
+      const frame = frameOf(sheet);
+      const touch = event.touches[0];
+      const free = event.touches.length === 1 && frame && sheet.querySelector(CLOSE) && !sheet.hasAttribute("tuber-gone")
+        && frame.contains(event.target) && !event.target.closest("input[type=range]") && openness(sheet) > .95;
+      drag = free ? { sheet, frame, target: event.target, x: touch.clientX, y: touch.clientY, last: touch.clientY, on: false, way: 0,
+        had: above(event.target, sheet), track: [[event.timeStamp, touch.clientY]] } : null;
+    };
+    const go = (event) => {
+      event.stopPropagation();   // or the site would move it as well
+      if (!drag) return;
+      const touch = event.touches[0];
+      const down = touch.clientY - drag.last;
+      drag.last = touch.clientY;
+      drag.track.push([event.timeStamp, touch.clientY]);
+      while (drag.track.length > 2 && event.timeStamp - drag.track[0][0] > 100) drag.track.shift();
+      if (!drag.on) {
+        if (event.touches.length > 1) { drag = null; return; }
+        if (down <= 0 || Math.abs(touch.clientX - drag.x) > Math.abs(touch.clientY - drag.y) || scrolls(drag.target, drag.sheet)) return;
+        drag.on = true;
+        drag.y = touch.clientY - down;
+      }
+      if (event.cancelable) event.preventDefault();
+      drag.way = Math.max(0, touch.clientY - drag.y);
+      // While the browser scrolls it tells of the finger only now and then.
+      put(drag.frame, drag.way, event.cancelable ? 0 : 160);
+    };
+    const end = (event) => {
+      const last = drag;
+      drag = null;
+      if (!last) return;
+      // Where the finger has left, as the last of its way may not have been told.
+      const { clientX, clientY } = event.changedTouches[0];
+      if (last.on) last.way = Math.max(0, clientY - last.y);
+      else {   // nor that the list has come to its top on the way
+        last.way = clientY - last.y - last.had;
+        if (last.way < 24 || Math.abs(clientX - last.x) > clientY - last.y || scrolls(last.target, last.sheet)) return;
+      }
+      event.stopPropagation();
+      const [time, y] = last.track[0];
+      const speed = (clientY - y) / Math.max(16, event.timeStamp - time);
+      // Short but quick is enough as well, unless that was to get back to the top of the list.
+      const far = last.way > Math.min(120, last.frame.offsetHeight / 4) || speed > .4 && last.way > 24 && !last.had;
+      if (event.type === "touchend" && far && speed > -.2) away(last.sheet, last.frame);
+      else put(last.frame, 0, 200);
+    };
+    hold = (sheet) => {
+      sheet.addEventListener("touchstart", begin, { capture: true, passive: true });
+      sheet.addEventListener("touchmove", go, { capture: true, passive: false });
+      sheet.addEventListener("touchend", end, true);
+      sheet.addEventListener("touchcancel", end, true);
+    };
+  }
+
+  // ---- Comments, the description and all else that opens under a video ----
+  // As in YouTube's own app, it fills all of the room under the picture, on the ground of the page, with a heading that
+  // stays and a list that scrolls by itself. The style sheet does that; it has to be told how high the picture is.
   let showTitle = () => {};
   if (ROLE === "watch") {
-    const KINDS = { "tuber-comments": ".engagement-panel-comments-section", "tuber-about": ".video-description-ep-identifier" };
-    const kindOfSheet = (sheet) => Object.keys(KINDS).find((kind) => sheet.querySelector(KINDS[kind]));
-    const classes = () => document.documentElement.classList;
-    const unfit = new WeakSet();   // should one not take to it, it stays as the site has it
-    const going = new Map();   // those that the site is putting away, and how far open they were at the least
-    let seen = [];   // those that were open a moment ago
-    let settle = 0;
-    let patience = 0;
-    let afterwards = null;   // to be clicked when the open one has gone
-    let before = 0;   // where the page was when the sheet was opened
-    let last = 0;
-    addEventListener("scroll", () => { last = scrollY; }, { passive: true });
-
-    const topOf = (part) => {
-      let top = 0;
-      for (let one = part; one; one = one.offsetParent) top += one.offsetTop;
-      return top;
-    };
-    const room = (part) => parseFloat(getComputedStyle(part).borderBottomWidth) || 0;   // what is made for the sheet
+    let player = null;
     const fit = () => {
-      const above = document.querySelector(DETAILS);
-      if (!inPage || !above) return;
-      // On the parts that use them: on the whole page, each new length would have all of its styles worked out again.
-      const set = ({ style }, name, length) => {
-        if (style.getPropertyValue(name) !== `${length}px`) style.setProperty(name, `${length}px`);
-      };
-      const about = kindOfSheet(inPage) === "tuber-about";
-      const own = above.offsetHeight - room(above);
-      const at = topOf(above) + (about ? 0 : own) - topOf(inPage.offsetParent);
-      const covered = document.querySelector("#player-container-id")?.offsetHeight || 0;
-      const height = inPage.offsetHeight;
-      set(inPage, "--tuber-at", at);
-      set(inPage, "--tuber-player", covered);
-      set(above, "--tuber-room", about ? Math.max(0, height - own) : height);
+      const height = player?.offsetHeight;
+      if (!height || document.fullscreenElement) return;
+      for (const { style } of document.querySelectorAll("ytm-engagement-panel")) {
+        if (style.getPropertyValue("--tuber-player") !== `${height}px`) style.setProperty("--tuber-player", `${height}px`);
+      }
     };
     const sizes = new ResizeObserver(fit);
-
-    const enter = (sheet) => {
-      inPage = sheet;
-      before = last;
-      sheet.setAttribute("tuber-here", "moving");
-      classes().add("tuber-inline", kindOfSheet(sheet));
-      sheet.style.setProperty("--tuber-page", getComputedStyle(document.documentElement).backgroundColor);
-      fit();
-      const to = kindOfSheet(sheet) === "tuber-about" ? 0 : before;
-      if (Math.abs(scrollY - to) > 1) scrollTo(0, to);   // the site stops the page by taking it out of place
-      for (const part of [sheet, document.querySelector(DETAILS), document.querySelector("#player-container-id")]) {
-        if (part) sizes.observe(part);
-      }
-      let turns = 0;
-      const set = () => {
-        if ((moves(sheet) || openness(sheet) < 1) && turns++ < 40) { settle = later(150, set); return; }
-        sheet.setAttribute("tuber-here", "set");
-        sheetChanged();
-      };
-      clearTimeout(settle);
-      settle = later(450, set);
-    };
-    const leave = () => {
-      const sheet = inPage;
-      const height = sheet.offsetHeight;
-      const covered = document.querySelector("#player-container-id")?.offsetHeight || 0;
-      // Whoever has gone on to the videos below keeps them in sight; else it goes back to where it was.
-      last = kindOfSheet(sheet) === "tuber-about" ? before
-        : scrollY + covered > topOf(sheet) + height ? scrollY - height : Math.min(scrollY, before);
-      inPage = null;
-      clearTimeout(settle);
-      sizes.disconnect();
-      sheet.removeAttribute("tuber-here");
-      classes().remove(...Object.keys(KINDS));
-      if (unfit.has(sheet) || !sheet.isConnected || !visible(sheet)) return arrive();
-      going.set(sheet, openness(sheet));   // the site lets it glide away first; it is not to be seen any more
-      sheet.setAttribute("tuber-gone", "");
-      let turns = 0;
-      const wait = () => {
-        if (inPage) return;
-        if ([...going.keys()].some(moves) && turns++ < 4) { patience = later(1500, wait); return; }
-        for (const one of [...going.keys()]) arrive(one);
-        sheetChanged();
-      };
-      clearTimeout(patience);
-      patience = later(1500, wait);
-      scrollTo(0, last);
-    };
-    const arrive = (sheet) => {
-      if (sheet) { going.delete(sheet); sheet.removeAttribute("tuber-gone"); }
-      if (inPage || going.size) return;
-      classes().remove("tuber-inline");
-      if (Math.abs(scrollY - last) > 1) scrollTo(0, last);   // the site has put it back to where it was at first
-      const part = afterwards;
-      afterwards = null;
-      if (part?.isConnected) later(0, () => part.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window })));
-    };
-    // Whether all of it is to be seen, and not only a part that scrolls by itself.
-    const whole = (sheet) => {
-      const inner = sheet.querySelector(".engagement-panel-content-wrapper > *");
-      for (let part = inner; part && part !== sheet; part = part.parentElement) {
-        if (part.scrollHeight > part.clientHeight + 40 && getComputedStyle(part).overflowY !== "visible") return false;
-      }
-      return !inner || inner.offsetHeight <= sheet.offsetHeight + 4;
-    };
     sheetChanged = () => {
-      const open = openSheets();
-      for (const [sheet, least] of [...going]) {
-        const now = openness(sheet);
-        if (!open.includes(sheet) || now === 1 && least < 1) arrive(sheet);   // or it has been called back
-        else going.set(sheet, Math.min(now, least));
+      const now = document.querySelector("#player-container-id");
+      if (now !== player) {
+        sizes.disconnect();
+        player = now;
+        if (player) sizes.observe(player);
       }
-      const next = open.find((sheet) => sheet !== inPage && !going.has(sheet) && !unfit.has(sheet)
-        && kindOfSheet(sheet) && !(inPage && seen.includes(sheet)));
-      seen = open;
-      if (inPage) {
-        const set = inPage.getAttribute("tuber-here") === "set";
-        if (set && !whole(inPage)) unfit.add(inPage);
-        if (next || !open.includes(inPage) || unfit.has(inPage) || set && openness(inPage) < 1) leave();
-      }
-      if (next && !inPage && document.querySelector(DETAILS)) enter(next);
-      if (!inPage) return;
       fit();
-      if (open.every((sheet) => sheet === inPage || going.has(sheet))) {
-        for (const part of document.querySelectorAll("[inert]")) if (part.querySelector(DETAILS)) part.inert = false;
+      const open = openSheets();
+      for (const sheet of document.querySelectorAll("ytm-engagement-panel[tuber-here]")) if (!open.includes(sheet)) sheet.removeAttribute("tuber-here");
+      for (const sheet of open) {
+        if (sheet.hasAttribute("tuber-here")) continue;
+        sheet.setAttribute("tuber-here", "");
+        sheet.style.setProperty("--tuber-page", getComputedStyle(document.documentElement).backgroundColor);
       }
     };
-    // The site would drag the sheet away with the finger; here the finger scrolls the page.
-    addEventListener("touchmove", (event) => {
-      if (inPage?.contains(event.target)) event.stopPropagation();
-    }, { capture: true, passive: true });
-    // As the site knows only one sheet at a time, with the page
-    // out of reach beneath, what opens another one has to wait until this one has gone.
-    addEventListener("click", (event) => {
-      if (!event.isTrusted || !inPage || inPage.contains(event.target) || event.target.closest("a")) return;
-      if (!event.target.closest(TITLE) && !event.target.closest('[section-identifier="comments-entry-point"], yt-video-metadata-carousel-view-model')) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      afterwards = event.target;
-      inPage.querySelector(CLOSE)?.click();
-    }, true);
 
     // The site cuts the title off after one line, on right-to-left pages even at its beginning. Here it has two.
     let titled = null;
@@ -817,7 +801,6 @@ if (window.top === window && !window.tuberOpen) {
   }
 
   // ---- The comments of a Short come up, and the Short with them: it goes on, smaller, in the room above ----
-  let checkField = () => {};
   if (ROLE === "shorts") {
     const GAP = 8;
     let sheet = null;
@@ -841,7 +824,8 @@ if (window.top === window && !window.tuberOpen) {
     };
     // It goes the same way as the sheet, for as long and with the same speed; under a finger, step by step.
     const follow = () => {
-      const part = openness(sheet);
+      const gone = sheet.hasAttribute("tuber-gone");
+      const part = gone ? 0 : openness(sheet);
       if (part !== shown) {
         const frame = frameOf(sheet) && getComputedStyle(frameOf(sheet));
         const ms = (parseFloat(frame?.transitionDuration) || 0) * 1000;
@@ -850,7 +834,7 @@ if (window.top === window && !window.tuberOpen) {
       }
       let turns = 0;
       const compare = () => {   // should the site move it in another way, go by where it is
-        if (!sheet || turns++ > 20) return;
+        if (!sheet || gone || turns++ > 20) return;
         if (!moves(sheet)) {
           const top = (frameOf(sheet) || sheet).getBoundingClientRect().top;
           const real = Math.min(1, Math.max(0, (innerHeight - top) / (sheet.offsetHeight || 1)));
@@ -877,15 +861,18 @@ if (window.top === window && !window.tuberOpen) {
       if (sheet) follow();
     };
     addEventListener("resize", () => { if (sheet) move(shown, 0); });
-    // The style sheet puts the field for a comment at the lower end. Should that not work out as the site has it,
-    // it goes back to where it was.
-    checkField = () => {
-      const field = sheet?.querySelector("ytm-comment-simplebox-renderer");
-      if (!field?.offsetHeight || shown < 1 || moves(sheet) || sheet.hasAttribute("tuber-high")) return;
+  }
+
+  // The style sheet puts the field for a comment at the lower end. Should that not work out as the site has it,
+  // it goes back to where it was.
+  const checkField = () => {
+    for (const sheet of document.querySelectorAll("ytm-engagement-panel[tuber-here]:not([tuber-high], [tuber-gone])")) {
+      const field = sheet.querySelector("ytm-comment-simplebox-renderer");
+      if (!field?.offsetHeight || openness(sheet) < 1 || moves(sheet)) continue;
       const end = (frameOf(sheet) || sheet).getBoundingClientRect().bottom;
       if (Math.abs(field.getBoundingClientRect().bottom - end) > 6) sheet.setAttribute("tuber-high", "");
-    };
-  }
+    }
+  };
 
   // ---- GIFs in comments ----
   // The site for phones says "GIFs are not supported on this device" in their place. Where the picture is comes along
@@ -1383,7 +1370,7 @@ if (window.top === window && !window.tuberOpen) {
         || document.fullscreenElement || scrollY > 1 || event.target.closest?.(OTHERS)) return;
       const area = player.getBoundingClientRect();
       if (area.height < 60 || touch.clientY < area.top + area.height * .82) return;
-      const pages = inPage ? [page, inPage] : [page];
+      const pages = [page, ...openSheets().filter((sheet) => !page.contains(sheet))];
       pull = { player, pages, height: area.bottom, x: touch.clientX, y: touch.clientY, on: false, way: 0, track: [] };
     }, { capture: true, passive: true });
     addEventListener("touchmove", (event) => {
