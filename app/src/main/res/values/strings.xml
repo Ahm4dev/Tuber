@@ -41,4 +41,8 @@
     <string name="speed_normal">Normal</string>
     <string name="repeat">Repeat video</string>
     <string name="webview">Update the page engine</string>
+    <string name="dark">Dark mode</string>
+    <string name="dark_on">On</string>
+    <string name="dark_off">Off</string>
+    <string name="dark_phone">Same as the phone</string>
 </resources>

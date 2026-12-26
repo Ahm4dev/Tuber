@@ -41,4 +41,8 @@
     <string name="speed_normal">عادية</string>
     <string name="repeat">تكرار الفيديو</string>
     <string name="webview">تحديث محرك العرض</string>
+    <string name="dark">الوضع الداكن</string>
+    <string name="dark_on">مُفعّل</string>
+    <string name="dark_off">متوقف</string>
+    <string name="dark_phone">حسب الهاتف</string>
 </resources>

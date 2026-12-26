@@ -92,7 +92,16 @@ public class GestureLayout extends FrameLayout {
 
     @Override
     protected boolean drawChild(Canvas canvas, View child, long time) {
-        return !(child instanceof PageView view && view.unseen) && super.drawChild(canvas, child, time);
+        if (!(child instanceof PageView view)) return super.drawChild(canvas, child, time);
+        if (view.unseen) return false;
+        if (page == null || view == page) return super.drawChild(canvas, child, time);
+        // Shorts that get ready under a list reach higher than it does, and would show as a black strip
+        // behind the status bar.
+        int all = canvas.save();
+        canvas.clipRect(0, 0, getWidth(), getHeight());
+        boolean more = super.drawChild(canvas, child, time);
+        canvas.restoreToCount(all);
+        return more;
     }
 
     @Override

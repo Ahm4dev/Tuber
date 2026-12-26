@@ -9,6 +9,12 @@ import org.junit.Test;
 public class LinksTest {
     @Test
     public void theSiteIsToldWhetherThePhoneIsDark() {
+        assertEquals(Links.LOOK_OF_PHONE, Links.look(null));
+        assertEquals(Links.LOOK_DARK, Links.look("PREF=tz=Asia.Riyadh&f6=40000400"));
+        assertEquals(Links.LOOK_LIGHT, Links.look("PREF=f6=80000"));
+        assertEquals("f6=400", Links.settings(null, false, Links.LOOK_DARK));
+        assertEquals("f6=40080000&al=en", Links.settings("PREF=al=en&f6=400", true, Links.LOOK_LIGHT));
+        assertEquals("f6=40000100&al=en", Links.settings("PREF=al=en&f6=80500", true, Links.LOOK_OF_PHONE));
         assertFalse(Links.knowsLook(null, true));
         assertFalse(Links.knowsLook(null, false));
         assertFalse(Links.knowsLook("PREF=f6=0", true));
