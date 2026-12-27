@@ -298,6 +298,16 @@ html.tuber-sheet .page-shorts #player-container-id { overflow: hidden !important
 .page-shorts ytm-engagement-panel :is(.YtmCommentSimpleboxRendererPlaceholder, .ytmCommentSimpleboxRendererPlaceholder) { color: #aaa !important; }
 .page-shorts ytm-engagement-panel button:not(.ytSpecButtonShapeNextFilled, .ytSpecButtonShapeNextCallToAction, [aria-selected="true"], [aria-pressed="true"],
   ytm-comment-replies-renderer button, chip-shape button, ytm-chip-cloud-chip-renderer button) { color: #f1f1f1 !important; }
+/* All of a comment is a button, so the rules above leave it out: who wrote it, when, its links and its small signs */
+/* would stay as the site has them, black while its look is the light one. The label of the channel's owner has its own ground. */
+.page-shorts ytm-engagement-panel :is(.YtmCommentRendererTitle, .ytmCommentRendererTitle):not([is-owner="true"]),
+.page-shorts ytm-engagement-panel :is(.YtmCommentRendererPublishedTime, .ytmCommentRendererPublishedTime),
+.page-shorts ytm-engagement-panel button:is(.YtmCommentRendererMenu, .ytmCommentRendererMenu) { color: #f1f1f1 !important; }
+.page-shorts ytm-engagement-panel :is(.YtmCommentRendererDetails, .ytmCommentRendererDetails, .YtmCommentRendererCount, .ytmCommentRendererCount,
+  .YtmCommentRendererUnsupportedText, .ytmCommentRendererUnsupportedText),
+.page-shorts ytm-engagement-panel :is(.YtmCommentRendererActionIcon, .ytmCommentRendererActionIcon):not([data-selected="true"]) { color: #aaa !important; }
+.page-shorts ytm-engagement-panel :is(.YtmCommentRendererText, .ytmCommentRendererText) :is(a, a *),
+.page-shorts ytm-engagement-panel :is(.YtmCommentRendererActionIcon, .ytmCommentRendererActionIcon)[data-selected="true"] { color: #3ea6ff !important; }
 .page-shorts ytm-engagement-panel .ytSpecButtonShapeNextMono.ytSpecButtonShapeNextTonal { background-color: rgba(255, 255, 255, .1) !important; }
 .page-shorts ytm-engagement-panel .engagement-panel-drag-line { background: #fff !important; opacity: .28 !important; width: 36px !important; }
 .page-shorts ytm-engagement-panel :is(.YtmCommentSimpleboxRendererReply, .ytmCommentSimpleboxRendererReply)::placeholder { color: #aaa !important; }
