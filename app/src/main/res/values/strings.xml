@@ -45,4 +45,13 @@
     <string name="dark_on">On</string>
     <string name="dark_off">Off</string>
     <string name="dark_phone">Same as the phone</string>
+    <string name="download">Download</string>
+    <string name="channel_downloads">Downloads</string>
+    <string name="downloading">Downloading…</string>
+    <string name="download_checking">Looking for the available qualities…</string>
+    <string name="sound_only">Sound only</string>
+    <string name="downloaded">Saved in %1$s</string>
+    <string name="download_failed">The download did not work. Check your connection and free space, and try again.</string>
+    <string name="download_none">This video cannot be downloaded</string>
+    <string name="cancel">Cancel</string>
 </resources>

@@ -27,6 +27,7 @@ import android.os.Bundle;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.text.format.Formatter;
 import android.util.Log;
 import android.util.Rational;
 import android.view.Display;
@@ -1358,7 +1359,10 @@ public class MainActivity extends Activity {
         PageView page = front();
         Sheet sheet = new Sheet(this, palette)
                 .action(R.drawable.row_reload, R.string.reload, null, () -> reload(page))
-                .action(R.drawable.row_share, R.string.share, null, () -> share(Links.shareable(page.url)))
+                .action(R.drawable.row_share, R.string.share, null, () -> share(Links.shareable(page.url)));
+        String video = shownVideo();
+        if (video != null) sheet.action(R.drawable.row_download, R.string.download, null, () -> chooseDownload(page, video));
+        sheet
                 .action(R.drawable.row_shield, R.string.adblock, getString(app.blocker.chosen().title), this::chooseBlocker)
                 .action(R.drawable.row_quality, R.string.video_quality, qualityName(videoQuality()), this::chooseVideoQuality)
                 .action(R.drawable.nav_shorts, R.string.shorts_quality, qualityName(shortsQuality()), this::chooseShortsQuality)
@@ -1379,6 +1383,87 @@ public class MainActivity extends Activity {
                     () -> updateWebView(engine.packageName));
         }
         sheet.show();
+    }
+
+    // ---- Downloads ----
+
+    private static final int ASK_STORAGE = 2;
+    private DownloadService.Job afterPermission;
+
+    /** The video or Short on the screen, or null. */
+    private String shownVideo() {
+        String id = null;
+        if (player.state() == PlayerLayout.State.OPEN) {
+            id = watching;
+        } else if (inShorts) {
+            List<String> path = Uri.parse(shorts.url).getPathSegments();
+            if (path.size() == 2) id = path.get(1);
+        }
+        return id != null && id.matches("[\\w-]{6,20}") ? id : null;
+    }
+
+    private void chooseDownload(PageView page, String video) {
+        toast(getString(R.string.download_checking));
+        page.evaluateJavascript("String(window.ytcfg?.get?.('VISITOR_DATA') || '')", result -> {
+            String visitor = "";
+            try {
+                visitor = new JSONArray("[" + result + "]").optString(0);
+            } catch (JSONException e) { /* do without */ }
+            String known = "null".equals(visitor) ? "" : visitor;
+            new Thread(() -> {
+                JSONObject answer = null;
+                try {
+                    answer = DownloadService.ask(video, known);
+                } catch (IOException | JSONException e) {
+                    Log.w("Tuber", "No answer about the video", e);
+                }
+                JSONObject found = answer;
+                runOnUiThread(() -> { if (!isDestroyed()) offerDownloads(video, found); });
+            }, "formats").start();
+        });
+    }
+
+    private void offerDownloads(String video, JSONObject answer) {
+        if (answer == null) {
+            toast(getString(R.string.download_failed));
+            return;
+        }
+        List<Formats.Choice> choices = Formats.choices(answer);
+        if (choices.isEmpty()) {   // YouTube often says why
+            JSONObject status = answer.optJSONObject("playabilityStatus");
+            String reason = status == null ? "" : status.optString("reason");
+            toast(reason.isEmpty() ? getString(R.string.download_none) : reason);
+            return;
+        }
+        JSONObject details = answer.optJSONObject("videoDetails");
+        String title = details == null ? video : details.optString("title", video);
+        Sheet sheet = new Sheet(this, palette).heading(R.string.download);
+        for (Formats.Choice choice : choices) {
+            String label = choice.lines() == 0 ? getString(R.string.sound_only) : choice.label();
+            sheet.action(0, label, Formatter.formatShortFileSize(this, choice.size()),
+                    () -> download(new DownloadService.Job(title, video, choice)));
+        }
+        sheet.show();
+    }
+
+    private void download(DownloadService.Job job) {
+        if (Build.VERSION.SDK_INT < 29 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                != PackageManager.PERMISSION_GRANTED) {
+            afterPermission = job;
+            requestPermissions(new String[] {Manifest.permission.WRITE_EXTERNAL_STORAGE}, ASK_STORAGE);
+            return;
+        }
+        DownloadService.start(this, job);
+        toast(getString(R.string.downloading));
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int request, String[] names, int[] results) {
+        super.onRequestPermissionsResult(request, names, results);
+        if (request != ASK_STORAGE) return;
+        DownloadService.Job job = afterPermission;
+        afterPermission = null;
+        if (job != null && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) download(job);
     }
 
     private static final int[] QUALITIES = {0, 2160, 1080, 720, 480, 360, 240};
