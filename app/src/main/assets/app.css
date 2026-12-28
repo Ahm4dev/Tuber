@@ -141,6 +141,12 @@ html.tuber-watch ytm-app { padding-top: 0 !important; }
 /* The site lets this row of subjects float over the videos, at a place meant for its own top bar. */
 html.tuber-watch ytm-related-chip-cloud-renderer { display: none !important; }
 html.tuber-watch .related-chips-slot-wrapper { transform: none !important; }
+/* No black shade over the video whenever its buttons show, as at the start and in full screen, nor under the cards */
+/* at its end. The buttons and the time get a thin shadow of their own instead, to be seen on a bright picture. */
+html.tuber-watch #player-control-overlay .player-controls-background:not(.fullscreen-recs-expanded) { background: none !important; }
+html.tuber-watch :is(.ytmCreatorEndscreenScrim, .ytmExpandingEndscreenElementScrim, .ytmThumbnailEndscreenElementScrim) { background: none !important; }
+html.tuber-watch #player-control-overlay .player-controls-content { text-shadow: 0 0 2px rgba(0, 0, 0, .9), 0 1px 4px rgba(0, 0, 0, .7); }
+html.tuber-watch #player-control-overlay .player-controls-content c3-icon { filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, .8)); }
 /* Room for the small player over the end of a list. */
 html.tuber-mini ytm-app { padding-bottom: 80px !important; }
 
