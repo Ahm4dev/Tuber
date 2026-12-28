@@ -87,7 +87,11 @@ class Sheet {
 
     /** @param value what is set at present, shown at the end; may be null */
     Sheet action(int icon, int label, String value, Runnable action) {
-        LinearLayout row = row(icon, activity.getString(label), true);
+        return action(icon, activity.getString(label), value, action);
+    }
+
+    Sheet action(int icon, CharSequence label, String value, Runnable action) {
+        LinearLayout row = row(icon, label, true);
         if (value != null) {
             TextView end = new TextView(activity);
             end.setText(value);

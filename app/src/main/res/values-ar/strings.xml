@@ -45,4 +45,13 @@
     <string name="dark_on">مُفعّل</string>
     <string name="dark_off">متوقف</string>
     <string name="dark_phone">حسب الهاتف</string>
+    <string name="download">تنزيل</string>
+    <string name="channel_downloads">التنزيلات</string>
+    <string name="downloading">جارٍ التنزيل…</string>
+    <string name="download_checking">جارٍ البحث عن الجودات المتاحة…</string>
+    <string name="sound_only">الصوت فقط</string>
+    <string name="downloaded">حُفظ في %1$s</string>
+    <string name="download_failed">لم ينجح التنزيل. تحقّق من اتصالك ومن المساحة الفارغة، ثم حاول مجدداً.</string>
+    <string name="download_none">لا يمكن تنزيل هذا الفيديو</string>
+    <string name="cancel">إلغاء</string>
 </resources>
