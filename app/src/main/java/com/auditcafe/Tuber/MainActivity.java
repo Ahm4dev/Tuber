@@ -723,7 +723,8 @@ public class MainActivity extends Activity {
     /** Shorts play only while they can be seen. As soon as that is so again, those that were playing go on. */
     private void seeShorts() {
         if (shorts == null) return;
-        boolean seen = inFront && inShorts && player.state() != PlayerLayout.State.OPEN;
+        // One that goes on after the app has been left is to notice nothing of it.
+        boolean seen = (inFront || playing == shorts && goesOn()) && inShorts && player.state() != PlayerLayout.State.OPEN;
         boolean goOn = player.state() == PlayerLayout.State.CLOSED;   // or else a video plays above them
         shorts.run("window.tuberSeen?.(" + seen + "," + goOn + ")");
     }
@@ -898,13 +899,13 @@ public class MainActivity extends Activity {
         }
         if (page != playing) return;
         boolean hidden = page == watch && player.state() == PlayerLayout.State.CLOSED
-                || page == shorts && !(inShorts && started);
+                || page == shorts && !(inShorts && (started || goesOn()));
         if (hidden) {
             if (media.optBoolean("playing")) pause(page);
             else stopPlaying();
             return;
         }
-        playback.report(media, page != shorts);
+        playback.report(media, page != shorts || app.backgroundPlay());
     }
 
     /**
@@ -1374,6 +1375,7 @@ public class MainActivity extends Activity {
                 })
                 .toggle(R.drawable.row_background, R.string.background_play, true, app.backgroundPlay(), () -> {
                     app.prefs().edit().putBoolean("background_play", !app.backgroundPlay()).apply();
+                    if (playing != null && playing == shorts) shorts.run("window.tuberReport?.()");   // has controls of another kind now
                     showPlaying();
                 });
         // Pages are drawn by a part of the phone that Play updates, not by anything in this app.
@@ -1815,7 +1817,7 @@ public class MainActivity extends Activity {
         }
         new Thread(() -> CookieManager.getInstance().flush(), "cookies").start();   // it waits for the disk
         boolean goOn = goesOn();
-        if (playing != null && playing == shorts) stopPlaying();   // they are paused already
+        if (!goOn && playing != null && playing == shorts) stopPlaying();   // they are paused already
         else if (!goOn) playback.command("pause", 0);
         for (PageView page : pages()) if (!goOn || page != playing) page.onPause();
     }
