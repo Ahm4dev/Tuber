@@ -21,7 +21,7 @@ import java.util.List;
 
 /**
  * Keeps the app alive while a video plays, and puts its controls in the notification and on the lock screen.
- * Shorts have none of this, as they stop when they are out of sight.
+ * Shorts have none of this while background playback is off, as they then stop when they are out of sight.
  */
 public class PlaybackService extends Service {
     private static final String CHANNEL = "playback";

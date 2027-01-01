@@ -120,14 +120,18 @@ if (window.top === window && !window.tuberOpen) {
     };
   }
 
-  // ---- Shorts are heard only while they can be seen ----
+  // ---- Shorts are heard only while they can be seen, or go on after the app was left ----
   // Those made ready ahead of time stop as soon as there is a picture, and wait to be shown; the app keeps
-  // the page silent meanwhile. It also says when Shorts go out of sight: behind a list, a video or another app.
+  // the page silent meanwhile. It also says when Shorts go out of sight: behind a list, a video or another app,
+  // the latter only with background playback off.
   let waiting = ROLE === "shorts" && location.hash === "#wait";
   let resume = false;   // what that has stopped goes on afterwards, but not what the user stopped
   let latest = null;
   const shortsPlayer = () => document.querySelector(".html5-video-player");
   const shortsVideo = () => (latest?.isConnected ? latest : shortsPlayer()?.querySelector("video"));
+  // The site's own keys for going to another Short.
+  const turnShort = (key, code) => document.body.dispatchEvent(new KeyboardEvent("keydown",
+    { key, code: key, keyCode: code, which: code, bubbles: true, cancelable: true }));
   if (ROLE === "shorts") {
     let away = false;
     const hold = (event) => {
@@ -171,8 +175,7 @@ if (window.top === window && !window.tuberOpen) {
       const last = location.pathname;
       waiting = true;
       report();
-      document.body.dispatchEvent(new KeyboardEvent("keydown",
-        { key: "ArrowDown", code: "ArrowDown", keyCode: 40, which: 40, bubbles: true, cancelable: true }));
+      turnShort("ArrowDown", 40);
       later(2500, () => { if (waiting && location.pathname === last) post({ waiting: false }); });
     };
   }
@@ -1114,7 +1117,7 @@ if (window.top === window && !window.tuberOpen) {
     const one = document.querySelectorAll(".player-middle-controls-prev-next-button")[action === "next" ? 1 : 0];
     return one?.getAttribute("aria-disabled") === "true" ? null : one;
   };
-  const has = (action) => !!handlers[action + "track"] || !!button(action);
+  const has = (action) => ROLE === "shorts" || !!handlers[action + "track"] || !!button(action);
   // A silent video counts only where one is watched; elsewhere it is a preview.
   const usable = (element) => element && element.isConnected && element.currentSrc && !waiting
     && !element.closest("ytm-video-preview") && (ROLE !== "lists" || !element.muted);
@@ -1166,8 +1169,11 @@ if (window.top === window && !window.tuberOpen) {
     if (sent && (!usable(media) || around !== [has("next"), has("previous")].join())) report();
   }, 3000);
 
+  window.tuberReport = report;
   window.tuberMedia = (action, seconds) => {
-    if (action === "next" || action === "previous") {
+    if (ROLE === "shorts" && (action === "next" || action === "previous")) {
+      if (action === "next") turnShort("ArrowDown", 40); else turnShort("ArrowUp", 38);
+    } else if (action === "next" || action === "previous") {
       const handler = handlers[action + "track"];
       if (handler) handler({ action: action + "track" }); else button(action)?.click();
     } else if (action === "pause") {

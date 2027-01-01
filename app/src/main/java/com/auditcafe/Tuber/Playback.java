@@ -45,7 +45,7 @@ class Playback {
 
     /** The app is out of sight. */
     boolean hidden;
-    /** What plays may go on then: a video, but not Shorts. That takes a service and its notification. */
+    /** What plays may go on then: a video, and Shorts if that is switched on. It takes a service and its notification. */
     boolean lasting;
     boolean playing;
     String title;
@@ -62,7 +62,7 @@ class Playback {
     int videoWidth;
     int videoHeight;
 
-    /** The running service, or what stands in for it with Shorts, which wants to hear about changes. */
+    /** The running service, or what stands in for it with Shorts that are not to go on, which wants to hear about changes. */
     Runnable listener;
     /** The window, which shows the small player. */
     Runnable window;
