@@ -30,6 +30,14 @@ public class App extends Application {
         return prefs().getBoolean("background_play", true);
     }
 
+    /** The same for Shorts. Until 1.4.39 one setting was for both, so this begins with what that says. */
+    boolean backgroundShorts() {
+        if (!prefs().contains("background_shorts")) {
+            prefs().edit().putBoolean("background_shorts", backgroundPlay()).apply();
+        }
+        return prefs().getBoolean("background_shorts", true);
+    }
+
     private void removeOld() {
         delete(new File(getFilesDir(), "blocker/one_hosts"));   // a blocker of 1.4.1
         // Up to 1.4 the app carried Firefox's engine, whose files can take hundreds of megabytes.
