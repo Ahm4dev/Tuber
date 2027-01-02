@@ -290,6 +290,7 @@ if (window.top === window && !window.tuberOpen) {
     event.stopImmediatePropagation();
     let endpoint = null;
     try { endpoint = JSON.parse(JSON.stringify(event.detail.endpoint ?? null)); } catch { /* do without */ }
+    if (kind === "shorts") keepRow(idOf(new URL(href, location.href)));
     post({ go: new URL(href, location.href).href, endpoint });
   }, true);
   // Only after the site has begun to listen and drawn its first parts can it be told to go somewhere.
@@ -321,6 +322,63 @@ if (window.top === window && !window.tuberOpen) {
   const DETAILS = "ytm-slim-video-metadata-section-renderer";
   const TITLE = "ytm-slim-video-information-renderer";   // with the line under it; opens the description
   const PROBLEM = ".player-error-overlay";   // says why there is no video
+
+  // ---- From one Short of a search to the next one of that search ----
+  // Shorts are a page of their own, which knows nothing of the search and would go on with others. So the
+  // search leaves its Shorts here, in their order, and they go in front of those the site sends with the page.
+  const ROW = "tuber-row";
+  let tapped = null;
+  if (ROLE === "lists") {
+    addEventListener("click", (event) => { tapped = event.target?.closest?.('a[href*="/shorts/"]') ?? null; }, true);
+  }
+  function keepRow(id) {
+    try {
+      localStorage.removeItem(ROW);
+      if (ROLE !== "lists" || location.pathname !== "/results" || !id) return;
+      const links = [...document.querySelectorAll('a[href*="/shorts/"]')].filter((link) => link.offsetHeight);   // not those hidden as ads
+      const ids = links.map((link) => idOf(new URL(link.href)));
+      const at = links.includes(tapped) && ids[links.indexOf(tapped)] === id ? links.indexOf(tapped) : ids.indexOf(id);
+      if (at < 0) return;
+      const seen = new Set([id, ""]);   // each has two links, and some are in several rows
+      const fresh = (one) => !seen.has(one) && !!seen.add(one);
+      const next = ids.slice(at + 1).filter(fresh);
+      const previous = ids.slice(0, at).reverse().filter(fresh);   // the nearest first, as the site has it
+      localStorage.setItem(ROW, JSON.stringify({ id, next, previous, time: Date.now() }));
+    } catch { /* then it goes on as the site likes */ }
+  }
+  if (ROLE === "shorts") {
+    let row = null;
+    try { row = JSON.parse(localStorage.getItem(ROW)); } catch { /* none */ }
+    if (row && row.id === idOf(new URL(location.href)) && Date.now() - row.time < 60000) {
+      const entry = (id) => ({
+        command: {
+          commandMetadata: { webCommandMetadata: { url: "/shorts/" + id, webPageType: "WEB_PAGE_TYPE_SHORTS", rootVe: 37414 } },
+          reelWatchEndpoint: {
+            videoId: id,
+            thumbnail: { thumbnails: [{ url: `https://i.ytimg.com/vi/${id}/frame0.jpg`, width: 1080, height: 1920 }], isOriginalAspectRatio: true },
+            overlay: { reelPlayerOverlayRenderer: {
+              style: "REEL_PLAYER_OVERLAY_STYLE_SHORTS", reelPlayerNavigationModel: "REEL_PLAYER_NAVIGATION_MODEL_UNSPECIFIED" } },
+          },
+        },
+      });
+      const known = new Set([row.id, ...row.next, ...row.previous]);
+      let list;
+      Object.defineProperty(window, "ytInitialReelWatchSequenceResponse", {
+        configurable: true, enumerable: true,
+        get: () => list,
+        set(value) {
+          list = value;
+          try {
+            const sent = JSON.parse(value);
+            const others = (sent.entries ?? []).filter((one) => !known.has(one.command?.reelWatchEndpoint?.videoId));
+            sent.entries = [...row.next.map(entry), ...others];
+            sent.prevEntries = row.previous.map(entry);
+            list = JSON.stringify(sent);
+          } catch { /* not what it used to be: leave it */ }
+        },
+      });
+    }
+  }
 
   // Opens an address within this page, without loading the page again if that is possible.
   let turn = 0;
