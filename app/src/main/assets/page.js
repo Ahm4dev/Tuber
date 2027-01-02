@@ -127,6 +127,12 @@ if (window.top === window && !window.tuberOpen) {
   let waiting = ROLE === "shorts" && location.hash === "#wait";
   let resume = false;   // what that has stopped goes on afterwards, but not what the user stopped
   let latest = null;
+  let wanted = () => {};
+  // While Shorts wait, the list of those to follow is kept from the site, which would only add to it what belongs
+  // to a Short that is asked for instead of the first one.
+  let letThrough = () => {};
+  const woken = waiting ? new Promise((done) => { letThrough = done; }) : null;
+  let several = !waiting;   // the site has a list by now
   const shortsPlayer = () => document.querySelector(".html5-video-player");
   const shortsVideo = () => (latest?.isConnected ? latest : shortsPlayer()?.querySelector("video"));
   // The site's own keys for going to another Short.
@@ -160,9 +166,12 @@ if (window.top === window && !window.tuberOpen) {
       away = false;
       if (goOn && resume) video?.play().catch(() => {});
     };
+    wanted = () => { waiting = away = resume = false; };   // another one was asked for
     window.tuberWake = () => {
       if (!waiting) return;
       waiting = away = false;
+      several = true;
+      letThrough();
       const video = shortsVideo();
       if (video?.muted) shortsPlayer()?.unMute?.();
       video?.play().catch(() => {});
@@ -305,8 +314,9 @@ if (window.top === window && !window.tuberOpen) {
   };
   let begun = false;
   const able = () => {
-    begun = begun || (listening || document.readyState === "complete")
-      && !!document.querySelector("ytm-pivot-bar-item-renderer, ytm-watch");
+    begun = begun || (listening || document.readyState === "complete") && (ROLE === "shorts"
+      ? !location.pathname.startsWith("/shorts") || !!idOf(new URL(location.href)) && shortsVideo()?.readyState > 1   // until then it is still going to its first one
+      : !!document.querySelector("ytm-pivot-bar-item-renderer, ytm-watch"));
     return begun;
   };
 
@@ -335,64 +345,119 @@ if (window.top === window && !window.tuberOpen) {
   function keepRow(id) {
     try {
       localStorage.removeItem(ROW);
-      if (ROLE !== "lists" || !ROWS.test(location.pathname) || !id) return;
+      if (ROLE !== "lists" || !id) return;
+      const row = { id, next: [], previous: [], time: Date.now() };
       const links = [...document.querySelectorAll('a[href*="/shorts/"]')].filter((link) => link.offsetHeight);   // not those hidden as ads
       const ids = links.map((link) => idOf(new URL(link.href)));
       const at = links.includes(tapped) && ids[links.indexOf(tapped)] === id ? links.indexOf(tapped) : ids.indexOf(id);
-      if (at < 0) return;
-      const seen = new Set([id, ""]);   // each has two links, and some are in several rows
-      const fresh = (one) => !seen.has(one) && !!seen.add(one);
-      const next = ids.slice(at + 1).filter(fresh);
-      const previous = ids.slice(0, at).reverse().filter(fresh);   // the nearest first, as the site has it
-      localStorage.setItem(ROW, JSON.stringify({ id, next, previous, time: Date.now() }));
+      if (at >= 0) {
+        // Each has two links, one of them around its picture.
+        row.picture = links.filter((link, i) => ids[i] === id).map((link) => link.querySelector("img")?.currentSrc).find(Boolean);
+        if (ROWS.test(location.pathname)) {
+          const seen = new Set([id, ""]);   // some are in several rows, too
+          const fresh = (one) => !seen.has(one) && !!seen.add(one);
+          row.next = ids.slice(at + 1).filter(fresh);
+          row.previous = ids.slice(0, at).reverse().filter(fresh);   // the nearest first, as the site has it
+        }
+      }
+      localStorage.setItem(ROW, JSON.stringify(row));
     } catch { /* then it goes on as the site likes */ }
   }
+  let bringRow = () => {};
   if (ROLE === "shorts") {
-    let row = null;
-    try {
-      const id = idOf(new URL(location.href));
-      const left = JSON.parse(localStorage.getItem(ROW));
-      if (left?.id === id && Date.now() - left.time < 60000) {
-        row = left;
-      } else if (document.referrer.startsWith(location.origin) || performance.getEntriesByType("navigation")[0]?.type === "reload") {
-        // The site loads the page again if it is refused a video, maybe far down the list. Goes on from there.
-        const last = JSON.parse(sessionStorage.getItem(ROW));
-        const all = last ? [...last.previous].reverse().concat(last.id, last.next) : [];
-        const at = all.indexOf(id);
-        if (at >= 0) row = { id, next: all.slice(at + 1), previous: all.slice(0, at).reverse() };
-      }
-      if (row) sessionStorage.setItem(ROW, JSON.stringify(row)); else sessionStorage.removeItem(ROW);
-    } catch { /* none */ }
-    if (row) {
-      const entry = (id) => ({
-        command: {
-          commandMetadata: { webCommandMetadata: { url: "/shorts/" + id, webPageType: "WEB_PAGE_TYPE_SHORTS", rootVe: 37414 } },
-          reelWatchEndpoint: {
-            videoId: id,
-            thumbnail: { thumbnails: [{ url: `https://i.ytimg.com/vi/${id}/frame0.jpg`, width: 1080, height: 1920 }], isOriginalAspectRatio: true },
-            overlay: { reelPlayerOverlayRenderer: {
-              style: "REEL_PLAYER_OVERLAY_STYLE_SHORTS", reelPlayerNavigationModel: "REEL_PLAYER_NAVIGATION_MODEL_UNSPECIFIED" } },
-          },
+    const short = (id) => ({
+      command: {
+        commandMetadata: { webCommandMetadata: { url: "/shorts/" + id, webPageType: "WEB_PAGE_TYPE_SHORTS", rootVe: 37414 } },
+        reelWatchEndpoint: {
+          videoId: id,
+          thumbnail: { thumbnails: [{ url: `https://i.ytimg.com/vi/${id}/frame0.jpg`, width: 1080, height: 1920 }], isOriginalAspectRatio: true },
+          overlay: { reelPlayerOverlayRenderer: {
+            style: "REEL_PLAYER_OVERLAY_STYLE_SHORTS", reelPlayerNavigationModel: "REEL_PLAYER_NAVIGATION_MODEL_UNSPECIFIED" } },
         },
-      });
+      },
+    });
+    const withRow = (sent, row) => {
       const known = new Set([row.id, ...row.next, ...row.previous]);
+      const others = (sent.entries ?? []).filter((one) => !known.has(one.command?.reelWatchEndpoint?.videoId));
+      sent.entries = [...row.next.map(short), ...others];
+      sent.prevEntries = row.previous.map(short);
+      return sent;
+    };
+    const findRow = (id, again) => {
+      let row = null;
+      try {
+        const left = JSON.parse(localStorage.getItem(ROW));
+        if (left?.id === id && Date.now() - left.time < 60000) {
+          row = left;
+        } else if (again) {
+          // The site loads the page again if it is refused a video, maybe far down the list. Goes on from there.
+          const last = JSON.parse(sessionStorage.getItem(ROW));
+          const all = last ? [...last.previous].reverse().concat(last.id, last.next) : [];
+          const at = all.indexOf(id);
+          if (at >= 0) row = { id, next: all.slice(at + 1), previous: all.slice(0, at).reverse() };
+        }
+        if (row) sessionStorage.setItem(ROW, JSON.stringify(row)); else sessionStorage.removeItem(ROW);
+      } catch { /* none */ }
+      return row;
+    };
+    const filled = (row) => (row && (row.next.length || row.previous.length) ? row : null);
+
+    // The page was loaded for it: the list is part of the page.
+    const row = filled(findRow(idOf(new URL(location.href)),
+      document.referrer.startsWith(location.origin) || performance.getEntriesByType("navigation")[0]?.type === "reload"));
+    if (row) {
       let list;
       Object.defineProperty(window, "ytInitialReelWatchSequenceResponse", {
         configurable: true, enumerable: true,
         get: () => list,
         set(value) {
           list = value;
-          try {
-            const sent = JSON.parse(value);
-            const others = (sent.entries ?? []).filter((one) => !known.has(one.command?.reelWatchEndpoint?.videoId));
-            sent.entries = [...row.next.map(entry), ...others];
-            sent.prevEntries = row.previous.map(entry);
-            list = JSON.stringify(sent);
-          } catch { /* not what it used to be: leave it */ }
+          try { list = JSON.stringify(withRow(JSON.parse(value), row)); } catch { /* not what it used to be: leave it */ }
         },
       });
     }
+
+    // The page was there already: the site asks for the list next.
+    let coming = null;
+    bringRow = (id) => {
+      const found = findRow(id, false);
+      coming = filled(found);
+      return found?.picture;
+    };
+    const fetch = window.fetch;
+    window.fetch = function (...request) {
+      const answer = fetch.apply(this, request);
+      if (!/\/reel_watch_sequence\b/.test(request[0]?.url ?? request[0])) return answer;
+      if (waiting && !several) return woken.then(() => answer);   // never, if another one is asked for
+      const row = coming;
+      if (!row) return answer;
+      coming = null;
+      return answer.then(async (response) => {
+        try {
+          const sent = withRow(await response.clone().json(), row);
+          return new Response(JSON.stringify(sent), { status: response.status, headers: { "content-type": "application/json" } });
+        } catch { return response; }
+      });
+    };
   }
+
+  // Lies over the Short that was there before, until the one asked for can be seen.
+  const veil = (id, picture) => {
+    document.querySelector("#tuber-veil")?.remove();
+    const it = document.createElement("div");
+    it.id = "tuber-veil";
+    it.style.cssText = "position:fixed;inset:0;z-index:2147483000;background:#000 center/cover no-repeat;pointer-events:none";
+    if (/^https:/.test(picture || "")) it.style.backgroundImage = `url(${JSON.stringify(picture)})`;
+    document.body.append(it);
+    const began = Date.now();
+    const timer = setInterval(() => {
+      const video = shortsVideo();
+      const there = idOf(new URL(location.href)) === id && video && !video.paused && video.readyState > 2 && video.currentTime > 0;
+      if (it.isConnected && !there && Date.now() - began < 5000) return;
+      clearInterval(timer);
+      it.remove();
+    }, 30);
+  };
 
   // Opens an address within this page, without loading the page again if that is possible.
   let turn = 0;
@@ -402,6 +467,31 @@ if (window.top === window && !window.tuberOpen) {
     const path = url.pathname + url.search;
     // The same video in another playlist is a page of its own.
     const again = ROLE === "watch" && here(url);
+    if (ROLE === "shorts") {
+      const last = shortsVideo();
+      if (last && !last.paused) last.pause();
+      wanted();
+      if (!document.querySelector("#tuber-veil")) veil(idOf(url), bringRow(idOf(url)));
+      if (here(url)) { last?.play().catch(() => {}); return; }
+      if (several && location.pathname.startsWith("/shorts")) {
+        // Only on another page does the site let go of the list it has.
+        const light = { commandMetadata: { webCommandMetadata: { url: "/feed/you", webPageType: "WEB_PAGE_TYPE_BROWSE", rootVe: 6827 } },
+          browseEndpoint: { browseId: "FElibrary" } };
+        passing = true;
+        try { window.dispatchEvent(new CustomEvent("navigate", { detail: { href: "/feed/you", params: {}, endpoint: light } })); } finally { passing = false; }
+        const began = Date.now();
+        const timer = setInterval(() => {
+          const gone = !document.body.classList.contains("shorts-carousel");
+          if (mine !== turn) { clearInterval(timer); return; }
+          if (!gone && Date.now() - began < 1500) return;
+          clearInterval(timer);
+          several = false;
+          window.tuberGo(href, endpoint);
+        }, 20);
+        return;
+      }
+      several = true;
+    }
     if (again && (!listOf(url) || listOf(url) === listOf(new URL(location.href)))) {
       const start = secondsOf(url);
       if (start && !endpoint) window.tuberMedia("seek", start);
@@ -414,7 +504,7 @@ if (window.top === window && !window.tuberOpen) {
       const timer = setInterval(() => {
         if (mine !== turn) clearInterval(timer);
         else if (able()) { clearInterval(timer); window.tuberGo(href, endpoint); }
-        else if (Date.now() - began > 8000) { clearInterval(timer); location.assign(url.href); }
+        else if (Date.now() - began > (ROLE === "shorts" ? 1500 : 8000)) { clearInterval(timer); location.assign(url.href); }
       }, 40);
       return;
     }
@@ -431,6 +521,19 @@ if (window.top === window && !window.tuberOpen) {
       const start = secondsOf(url);
       if (list) endpoint.watchEndpoint.playlistId = list;
       if (start) endpoint.watchEndpoint.startTimeSeconds = start;
+    }
+    if (!endpoint && ROLE === "shorts") {
+      endpoint = {
+        commandMetadata: { webCommandMetadata: { url: path, webPageType: "WEB_PAGE_TYPE_SHORTS", rootVe: 37414 } },
+        reelWatchEndpoint: { videoId: idOf(url), overlay: { reelPlayerOverlayRenderer: {
+          style: "REEL_PLAYER_OVERLAY_STYLE_SHORTS", reelPlayerNavigationModel: "REEL_PLAYER_NAVIGATION_MODEL_UNSPECIFIED" } } },
+      };
+    }
+    if (ROLE === "shorts" && endpoint.reelWatchEndpoint && !endpoint.reelWatchEndpoint.sequenceParams) {
+      // Without these the site would not ask for any that follow. They need not say more than which one it is.
+      const id = idOf(url);
+      endpoint.reelWatchEndpoint.sequenceProvider = "REEL_WATCH_SEQUENCE_PROVIDER_RPC";
+      endpoint.reelWatchEndpoint.sequenceParams = btoa(String.fromCharCode(10, id.length) + id);
     }
     const move = () => {
       passing = true;
@@ -492,9 +595,14 @@ if (window.top === window && !window.tuberOpen) {
     let at = key();
     let leaving = false;
     let search = 0;
+    // Not with every step of the finger: to ask where the page is makes the browser work out its layout on the spot.
+    let asking = 0;
     addEventListener("scroll", () => {
-      if (key() !== at) { at = key(); leaving = false; }
-      if (!leaving && !search) places.set(at, scrollY);
+      if (!asking) asking = later(150, () => {
+        asking = 0;
+        if (key() !== at) { at = key(); leaving = false; }
+        if (!leaving && !search) places.set(at, scrollY);
+      });
     }, { passive: true });
     listen.call(window, "navigate", () => { places.set(key(), scrollY); at = key(); leaving = true; });
     const stop = () => {
