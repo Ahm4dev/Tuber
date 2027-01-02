@@ -323,10 +323,11 @@ if (window.top === window && !window.tuberOpen) {
   const TITLE = "ytm-slim-video-information-renderer";   // with the line under it; opens the description
   const PROBLEM = ".player-error-overlay";   // says why there is no video
 
-  // ---- From one Short of a search to the next one of that search ----
-  // Shorts are a page of their own, which knows nothing of the search and would go on with others. So the
-  // search leaves its Shorts here, in their order, and they go in front of those the site sends with the page.
+  // ---- From one Short of a search or a channel to the next one there ----
+  // Shorts are a page of their own, which knows nothing of the list and would go on with others. So the
+  // list leaves its Shorts here, in their order, and they go in front of those the site sends with the page.
   const ROW = "tuber-row";
+  const ROWS = /^\/(results$|@[^/]+(\/|$)|(channel|c|user)\/)/;
   let tapped = null;
   if (ROLE === "lists") {
     addEventListener("click", (event) => { tapped = event.target?.closest?.('a[href*="/shorts/"]') ?? null; }, true);
@@ -334,7 +335,7 @@ if (window.top === window && !window.tuberOpen) {
   function keepRow(id) {
     try {
       localStorage.removeItem(ROW);
-      if (ROLE !== "lists" || location.pathname !== "/results" || !id) return;
+      if (ROLE !== "lists" || !ROWS.test(location.pathname) || !id) return;
       const links = [...document.querySelectorAll('a[href*="/shorts/"]')].filter((link) => link.offsetHeight);   // not those hidden as ads
       const ids = links.map((link) => idOf(new URL(link.href)));
       const at = links.includes(tapped) && ids[links.indexOf(tapped)] === id ? links.indexOf(tapped) : ids.indexOf(id);
@@ -348,8 +349,21 @@ if (window.top === window && !window.tuberOpen) {
   }
   if (ROLE === "shorts") {
     let row = null;
-    try { row = JSON.parse(localStorage.getItem(ROW)); } catch { /* none */ }
-    if (row && row.id === idOf(new URL(location.href)) && Date.now() - row.time < 60000) {
+    try {
+      const id = idOf(new URL(location.href));
+      const left = JSON.parse(localStorage.getItem(ROW));
+      if (left?.id === id && Date.now() - left.time < 60000) {
+        row = left;
+      } else if (document.referrer.startsWith(location.origin) || performance.getEntriesByType("navigation")[0]?.type === "reload") {
+        // The site loads the page again if it is refused a video, maybe far down the list. Goes on from there.
+        const last = JSON.parse(sessionStorage.getItem(ROW));
+        const all = last ? [...last.previous].reverse().concat(last.id, last.next) : [];
+        const at = all.indexOf(id);
+        if (at >= 0) row = { id, next: all.slice(at + 1), previous: all.slice(0, at).reverse() };
+      }
+      if (row) sessionStorage.setItem(ROW, JSON.stringify(row)); else sessionStorage.removeItem(ROW);
+    } catch { /* none */ }
+    if (row) {
       const entry = (id) => ({
         command: {
           commandMetadata: { webCommandMetadata: { url: "/shorts/" + id, webPageType: "WEB_PAGE_TYPE_SHORTS", rootVe: 37414 } },
