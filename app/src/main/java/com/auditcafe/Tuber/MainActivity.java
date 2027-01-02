@@ -67,6 +67,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.IOException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -119,6 +120,14 @@ public class MainActivity extends Activity {
     private long startedAt;
     private boolean shortsBehind;     // a list was opened from Shorts, which "back" returns to
     private int shortsDepth;          // where the lists were in their history at that time
+    private record Left(String address, int depth) { }
+    private final ArrayDeque<Left> shortsTrail = new ArrayDeque<>();   // Shorts further back, before those
+    private String shortsAddress;     // the one to return to, if the page for Shorts has moved on since
+    private boolean shortsFromList;   // opened from a list, not with the bar below
+    private final ArrayDeque<String> videos = new ArrayDeque<>();      // those before the one in the open player
+    private String video;             // the address of that one
+    private boolean videoBehind;      // a list was opened from a video, which "back" returns to
+    private int videoDepth;           // like shortsDepth
     private boolean signingIn;
     private String account;           // what the cookie of the one signed in was, empty for none
     private int listTab = NavBar.HOME;
@@ -309,14 +318,9 @@ public class MainActivity extends Activity {
     /** The address of what is being watched, and from which moment on; null for a list. */
     private String place() {
         if (player.state() == PlayerLayout.State.OPEN && !watching.isEmpty()) {
-            Uri.Builder video = Uri.parse(Links.HOME + "watch").buildUpon().appendQueryParameter("v", watching);
             Uri now = Uri.parse(watch.url);
-            if (Links.isSite(now) && watching.equals(now.getQueryParameter("v")) && now.getQueryParameter("list") != null) {
-                video.appendQueryParameter("list", now.getQueryParameter("list"));
-            }
-            long second = playing == watch ? playback.position() / 1000 : 0;
-            if (second > 5 && second < playback.duration - 10) video.appendQueryParameter("t", String.valueOf(second));
-            return video.toString();
+            if (!Links.isSite(now) || !watching.equals(now.getQueryParameter("v"))) now = Uri.parse(Links.HOME + "watch?v=" + watching);
+            return address(now, playing == watch ? playback.position() / 1000 : 0);
         }
         return inShorts && Uri.parse(shorts.url).getPathSegments().size() == 2 ? shorts.url : null;
     }
@@ -573,12 +577,19 @@ public class MainActivity extends Activity {
         Uri uri = Links.mobile(address);
         switch (Links.kind(uri)) {
             case WATCH -> openWatch(uri, endpoint);
-            case SHORTS -> openShorts(uri.toString());
+            case SHORTS -> openShorts(uri.toString(), endpoint);
             case LIST -> {
                 boolean fromShorts = inShorts && player.state() != PlayerLayout.State.OPEN;
                 if (fromShorts) shortsDepth = depth();
-                if (player.state() == PlayerLayout.State.OPEN) player.minimise();
-                if (inShorts) leaveShorts(fromShorts);
+                if (player.state() == PlayerLayout.State.OPEN) {
+                    videoDepth = depth();
+                    videoBehind = true;
+                    player.minimise();
+                }
+                if (inShorts) {
+                    if (!fromShorts) shortsTrail.clear();
+                    leaveShorts(fromShorts);
+                }
                 navigate(lists, uri.toString(), endpoint);
             }
         }
@@ -600,6 +611,12 @@ public class MainActivity extends Activity {
     private void openWatch(Uri uri, JSONObject endpoint) {
         String id = uri.getQueryParameter("v");
         needWatch();
+        if (player.state() != PlayerLayout.State.OPEN) {
+            videoBehind = false;
+            videos.clear();
+            video = null;
+        }
+        onVideo(uri);
         watch.onResume();
         boolean same = id != null && id.equals(watching) && uri.getQueryParameter("list") == null
                 && (endpoint != null || uri.getQueryParameter("t") == null)   // a link to a certain moment
@@ -636,6 +653,28 @@ public class MainActivity extends Activity {
         uncoverIn(12_000);
     }
 
+    /** Another video is in the player; the last one is what "back" returns to. */
+    private void onVideo(Uri uri) {
+        String id = uri.getQueryParameter("v");
+        if (id == null) return;
+        Uri last = video == null ? null : Uri.parse(video);
+        if (last != null && !id.equals(last.getQueryParameter("v"))) {
+            videos.addLast(address(last, playing == watch ? playback.position() / 1000 : 0));
+            if (videos.size() > 50) videos.removeFirst();
+        }
+        video = uri.toString();
+    }
+
+    /** That of a video in its playlist, from a certain moment on. */
+    private String address(Uri video, long second) {
+        Uri.Builder address = Uri.parse(Links.HOME + "watch").buildUpon()
+                .appendQueryParameter("v", video.getQueryParameter("v"));
+        String list = video.getQueryParameter("list");
+        if (list != null) address.appendQueryParameter("list", list);
+        if (second > 5 && second < playback.duration - 10) address.appendQueryParameter("t", String.valueOf(second));
+        return address.toString();
+    }
+
     /** Should the page never say that the video is there. Until it has got to it, it shows something else. */
     private final Runnable uncover = () -> {
         Uri at = Uri.parse(watch == null ? "" : watch.url);
@@ -650,7 +689,11 @@ public class MainActivity extends Activity {
     }
 
     /** @param address null for new ones */
-    private void openShorts(String address) {
+    private void openShorts(String address, JSONObject endpoint) {
+        if (address == null) shortsTrail.clear();
+        else if (shortsBehind) shortsTrail.addLast(new Left(shortsAddress != null ? shortsAddress : shorts.url, shortsDepth));
+        shortsAddress = null;
+        shortsFromList = address != null;
         if (player.state() != PlayerLayout.State.CLOSED) player.close();
         boolean ready = address == null && shorts != null && shorts.waiting && !shorts.stale
                 && SystemClock.elapsedRealtime() - shorts.loadedAt < FRESH_SHORTS_MS;
@@ -665,6 +708,20 @@ public class MainActivity extends Activity {
             shorts.waiting = false;
             progress.setVisibility(View.GONE);   // that of the lists, should they be loading
             shorts.run("window.tuberWake?.()");
+        } else if (address != null && shorts.alive && !shorts.loading && !shorts.stale && shorts.failedUrl == null
+                && Links.isSite(Uri.parse(shorts.url)) && Uri.parse(address).getPathSegments().size() == 2) {
+            // The page is there and only has to move, which takes a fraction of the time.
+            shorts.waiting = false;
+            progress.setVisibility(View.GONE);
+            shorts.unseen = true;   // it still has the picture of another one
+            navigate(shorts, address, endpoint);
+            shorts.postVisualStateCallback(0, new WebView.VisualStateCallback() {
+                @Override
+                public void onComplete(long request) {
+                    unveil.run();
+                }
+            });
+            root.postDelayed(unveil, 400);
         } else {
             pause(shorts);
             progress.setVisibility(View.VISIBLE);
@@ -672,6 +729,12 @@ public class MainActivity extends Activity {
         }
         update();
     }
+
+    private final Runnable unveil = () -> {
+        if (shorts == null || !inShorts || !shorts.unseen) return;
+        shorts.unseen = false;
+        stage.invalidate();
+    };
 
     private void showShorts(boolean on) {
         stage.setBehind(lists, on);
@@ -694,7 +757,8 @@ public class MainActivity extends Activity {
         root.postDelayed(renewLists, 300);
         seeShorts();
         if (playing == shorts) stopPlaying();
-        if (!comeBack && !noScripts && shorts.failedUrl == null
+        // After those of a list, the bar below is to open new ones; they are made ready as soon as it is quiet.
+        if (!comeBack && !shortsFromList && !noScripts && shorts.failedUrl == null
                 && WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) {
             shorts.waiting = true;
             WebViewCompat.setAudioMuted(shorts, true);
@@ -709,6 +773,10 @@ public class MainActivity extends Activity {
 
     private void returnToShorts() {
         shortsBehind = false;
+        if (shortsAddress != null) {
+            openShorts(shortsAddress, null);
+            return;
+        }
         inShorts = true;
         shorts.onResume();
         showShorts(true);
@@ -744,12 +812,30 @@ public class MainActivity extends Activity {
         } else if (player.state() == PlayerLayout.State.OPEN) {
             // First what is open inside the page, such as the comments.
             watch.evaluateJavascript("window.tuberBack ? tuberBack() : false", result -> {
-                if (!"true".equals(result) && player.state() == PlayerLayout.State.OPEN) player.minimise();
+                if ("true".equals(result) || player.state() != PlayerLayout.State.OPEN) return;
+                if (videos.isEmpty()) {
+                    player.minimise();
+                } else {
+                    video = videos.removeLast();
+                    openWatch(Uri.parse(video), null);
+                }
             });
         } else if (inShorts) {
             shorts.evaluateJavascript("window.tuberBack ? tuberBack() : false", result -> {
-                if (!"true".equals(result) && inShorts) leaveShorts(false);
+                if ("true".equals(result) || !inShorts) return;
+                Left before = shortsTrail.pollLast();
+                leaveShorts(before != null);
+                if (before == null) return;
+                shortsDepth = before.depth;
+                shortsAddress = before.address;
             });
+        } else if (videoBehind && player.state() == PlayerLayout.State.SMALL && depth() - 1 <= videoDepth
+                && !(shortsBehind && shortsDepth > videoDepth)) {
+            if (depth() > videoDepth) {   // or else the lists did not move
+                lists.failedUrl = null;
+                lists.goBackOrForward(-1);
+            }
+            player.open();
         } else if (shortsBehind && depth() <= shortsDepth) {
             returnToShorts();   // the lists did not move, or came back by themselves
         } else if (lists.canGoBackOrForward(-1)) {
@@ -968,6 +1054,8 @@ public class MainActivity extends Activity {
         @Override
         public void onPlayerState(PlayerLayout.State state) {
             boolean open = state == PlayerLayout.State.OPEN;
+            if (open || state == PlayerLayout.State.CLOSED) videoBehind = false;
+            if (!open && !videoBehind) videos.clear();
             PageView below = inShorts ? shorts : lists;
             if (open) {
                 below.onPause();
@@ -1032,6 +1120,7 @@ public class MainActivity extends Activity {
             // Signing in happens in one place, and the other pages are loaded again after it.
             if (page != lists && page.onYouTube && "accounts.google.com".equals(uri.getHost())) {
                 if (player.state() == PlayerLayout.State.OPEN) player.minimise();
+                shortsTrail.clear();
                 if (inShorts) leaveShorts(false);
                 lists.loadUrl(uri.toString());
                 return true;
@@ -1073,6 +1162,7 @@ public class MainActivity extends Activity {
                 String id = Links.isSite(uri) && Links.kind(uri) == Links.Kind.WATCH ? uri.getQueryParameter("v") : null;
                 if (id != null) {
                     watching = id;
+                    if (player.state() == PlayerLayout.State.OPEN) onVideo(uri); else video = address;
                     uncoverIn(10_000);
                 }
             } else if (page == lists && Links.isSite(uri) && Links.kind(uri) == Links.Kind.WATCH) {
@@ -1333,7 +1423,7 @@ public class MainActivity extends Activity {
     private void onTab(int tab) {
         switch (tab) {
             case NavBar.HOME -> openTab("home", "/");
-            case NavBar.SHORTS -> openShorts(null);   // always new ones
+            case NavBar.SHORTS -> openShorts(null, null);   // always new ones
             case NavBar.SUBS -> openTab("subs", "/feed/subscriptions");
             case NavBar.YOU -> openTab("you", "/feed/you");
             default -> showMore();
@@ -1343,7 +1433,9 @@ public class MainActivity extends Activity {
     private void openTab(String tab, String path) {
         String address = "https://m.youtube.com" + path;
         boolean fromShorts = inShorts;
-        shortsBehind = false;
+        shortsBehind = videoBehind = false;
+        shortsAddress = null;
+        shortsTrail.clear();
         if (inShorts) leaveShorts(false);
         if (lists.stale || lists.failedUrl != null || !Links.isSite(Uri.parse(lists.url))) {
             lists.loadUrl(address);
