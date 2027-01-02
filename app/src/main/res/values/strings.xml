@@ -2,7 +2,8 @@
     <string name="app_name">Tuber</string>
     <string name="reload">Reload</string>
     <string name="share">Share link</string>
-    <string name="background_play">Background playback</string>
+    <string name="background_play">Videos in the background</string>
+    <string name="background_shorts">Shorts in the background</string>
     <string name="channel_playback">Playback</string>
     <string name="playing">Playing</string>
     <string name="play">Play</string>

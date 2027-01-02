@@ -828,6 +828,7 @@ public class MainActivity extends Activity {
             }
             if (message.has("alive")) {
                 page.alive = true;
+                if (network != null && network.works) page.run(CONNECTED + "(true)");
                 if (page == shorts) seeShorts();   // the app may have been left while they were loading
                 if (page == watch && nextWatch != null) {
                     String address = nextWatch;
@@ -905,7 +906,7 @@ public class MainActivity extends Activity {
             else stopPlaying();
             return;
         }
-        playback.report(media, page != shorts || app.backgroundPlay());
+        playback.report(media, page != shorts || app.backgroundShorts());
     }
 
     /**
@@ -923,7 +924,8 @@ public class MainActivity extends Activity {
 
     /** Whether what plays is to be heard after the app has been left as well. */
     private boolean goesOn() {
-        return app.backgroundPlay() && playback.isActive() && playback.lasting;
+        boolean wanted = playing != null && playing == shorts ? app.backgroundShorts() : app.backgroundPlay();
+        return wanted && playback.isActive() && playback.lasting;
     }
 
     private void stopPlaying() {
@@ -1375,6 +1377,10 @@ public class MainActivity extends Activity {
                 })
                 .toggle(R.drawable.row_background, R.string.background_play, true, app.backgroundPlay(), () -> {
                     app.prefs().edit().putBoolean("background_play", !app.backgroundPlay()).apply();
+                    showPlaying();
+                })
+                .toggle(R.drawable.row_background, R.string.background_shorts, true, app.backgroundShorts(), () -> {
+                    app.prefs().edit().putBoolean("background_shorts", !app.backgroundShorts()).apply();
                     if (playing != null && playing == shorts) shorts.run("window.tuberReport?.()");   // has controls of another kind now
                     showPlaying();
                 });
@@ -1754,19 +1760,28 @@ public class MainActivity extends Activity {
         prepareSoon(4000);
         app.blocker.updateIfDue();
         network = new Connection();
+        for (PageView page : pages()) page.run(CONNECTED + "(false)");   // not known yet; Android says so at once if there is
         getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(network);
     }
 
     private Connection network;
+    private static final String CONNECTED = "window.tuberConnected?.";
 
     /** Loads a page that failed as soon as there is a connection again. */
     private final class Connection extends ConnectivityManager.NetworkCallback {
-        private boolean works;
+        volatile boolean works;
+
+        private void tell() {
+            runOnUiThread(() -> {
+                if (network == this) for (PageView page : pages()) page.run(CONNECTED + "(" + works + ")");
+            });
+        }
 
         @Override
         public void onCapabilitiesChanged(Network which, NetworkCapabilities now) {
             boolean before = works;
             works = now.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+            if (works != before) tell();
             if (works && !before) runOnUiThread(() -> {
                 if (network != this) return;
                 if (under().failedUrl != null) reload(under());
@@ -1778,6 +1793,7 @@ public class MainActivity extends Activity {
         @Override
         public void onLost(Network which) {
             works = false;
+            tell();
         }
     }
 

@@ -2,7 +2,8 @@
     <string name="app_name">Tuber</string>
     <string name="reload">تحديث</string>
     <string name="share">مشاركة الرابط</string>
-    <string name="background_play">التشغيل في الخلفية</string>
+    <string name="background_play">تشغيل الفيديوهات في الخلفية</string>
+    <string name="background_shorts">تشغيل Shorts في الخلفية</string>
     <string name="channel_playback">التشغيل</string>
     <string name="playing">قيد التشغيل</string>
     <string name="play">تشغيل</string>

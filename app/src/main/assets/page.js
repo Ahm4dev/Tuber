@@ -258,6 +258,18 @@ if (window.top === window && !window.tuberOpen) {
     for (const type of ["loadeddata", "play", "playing", "volumechange"]) document.addEventListener(type, sound, true);
   }
 
+  // ---- No word of a lost connection while there is one ----
+  // WebView may go on saying that the phone is offline, as after a while in the background or a change from
+  // Wi-Fi to mobile data, and the site then puts up a message. What Android itself says to the app goes first.
+  let connected = false;
+  const onLine = Object.getOwnPropertyDescriptor(Navigator.prototype, "onLine")?.get;
+  if (onLine) {
+    Object.defineProperty(Navigator.prototype, "onLine",
+      { configurable: true, enumerable: true, get() { return connected || onLine.call(this); } });
+    addEventListener("offline", (event) => { if (connected) event.stopImmediatePropagation(); }, true);
+  }
+  window.tuberConnected = (now) => { connected = now; };
+
   // ---- Which page an address belongs to ----
   const kindOf = (href) => {
     const url = new URL(href, location.href);
